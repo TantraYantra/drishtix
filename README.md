@@ -252,10 +252,16 @@ drishtix.log       rotating diagnostic log
 - The app stores paths, metadata, face boxes, and local embeddings.
 - Nothing is uploaded to TantraYantra as part of normal library, recognition, or
   search workflows.
-- DrishtiX makes exactly two kinds of network request. (1) The AI model download
-  during installation or the first face-recognition use, verified by SHA-256.
-  (2) An update check, which runs only when you choose **Check for updates** and
-  sends only the application version to GitHub's public releases API.
+- DrishtiX contacts only these hosts:
+  1. **github.com**: the two face models, downloaded during installation or on
+     first face recognition only when a file is missing. Each file is checked
+     against a pinned SHA-256 and nothing else is downloaded. If the download
+     fails, the app shows an error and contacts no other host.
+  2. **api.github.com**: an update check, only when you choose **Check for
+     updates**. It sends the application version and nothing about your library.
+  3. Links you click (the website, the GitHub repository) open in your browser.
+- The model files are not fetched from any other host. Earlier builds could fall
+  back to a Hugging Face mirror through UniFace; DrishtiX no longer does this.
 - A database migration creates a backup before changing the schema.
 - Legacy project-local `data\drishtix.db`, `data\settings.json`, and video
   thumbnails are copied into the new location only when the destination file
