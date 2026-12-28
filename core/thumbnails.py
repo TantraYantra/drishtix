@@ -50,6 +50,11 @@ def fit_image(image: Image.Image, size: tuple[int, int]) -> Image.Image:
     image = ImageOps.exif_transpose(image)
     if image.mode != "RGB":
         image = image.convert("RGB")
+    # Box-reduce by whole factors first: LANCZOS over a full 12 MP frame is far more
+    # expensive, and the final filter still produces the sharp thumbnail.
+    factor = min(image.width // (size[0] * 2), image.height // (size[1] * 2))
+    if factor > 1:
+        image = image.reduce(factor)
     return ImageOps.fit(image, size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.45))
 
 

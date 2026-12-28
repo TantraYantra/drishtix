@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -29,6 +30,45 @@ ensure_user_data()
 DB_PATH: Path = DATABASE_PATH
 
 
+# While a batch is open on this thread (see begin_batch), every connect() call shares
+# one connection and one transaction. Each call runs inside its own SAVEPOINT, so a
+# failing call is rolled back alone and the rest of the batch survives.
+_batch = threading.local()
+
+
+def _open_connection() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH), timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 8000")
+    return conn
+
+
+def begin_batch() -> None:
+    """Share one connection on this thread until end_batch(). Used by the scanner."""
+    if getattr(_batch, "con", None) is None:
+        _batch.con = _open_connection()
+
+
+def commit_batch() -> None:
+    """Commit the work done so far in the open batch, keeping the batch open."""
+    conn = getattr(_batch, "con", None)
+    if conn is not None:
+        conn.commit()
+
+
+def end_batch() -> None:
+    """Commit and close the batch opened on this thread. Safe to call twice."""
+    conn = getattr(_batch, "con", None)
+    if conn is None:
+        return
+    _batch.con = None
+    try:
+        conn.commit()
+    finally:
+        conn.close()
+
+
 @contextmanager
 def connect() -> Iterator[sqlite3.Connection]:
     """Open a short-lived connection with consistent safety settings.
@@ -38,10 +78,18 @@ def connect() -> Iterator[sqlite3.Connection]:
     exit; otherwise a long-running UI session leaks handles and locks the WAL
     files on Windows.
     """
-    conn = sqlite3.connect(str(DB_PATH), timeout=15)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 8000")
+    shared = getattr(_batch, "con", None)
+    if shared is not None:
+        shared.execute("SAVEPOINT helper_call")
+        try:
+            yield shared
+        except Exception:
+            shared.execute("ROLLBACK TO helper_call")
+            shared.execute("RELEASE helper_call")
+            raise
+        shared.execute("RELEASE helper_call")
+        return
+    conn = _open_connection()
     try:
         yield conn
         conn.commit()

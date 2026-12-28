@@ -287,6 +287,31 @@ def test_exact_copies_in_other_folders_are_indexed(root: Path) -> None:
     assert count == 2, count
 
 
+def test_scan_batch_isolates_failures(root: Path) -> None:
+    """A failing call inside a shared scan connection must not undo the batch.
+
+    Rows committed before a batch ends must stay; a failed call is rolled back alone.
+    """
+    _point_database_at(root / "batch")
+    db.init_db()
+    db.begin_batch()
+    first = db.add_photo(str(root / "batch_a.jpg"), "hash-a", 10, 10, 1.0)
+    try:
+        db.add_face(987654, b"\x00" * 4, (0, 0, 1, 1), 0.9)  # no such photo: must fail
+        raise AssertionError("add_face with a missing photo should fail")
+    except AssertionError:
+        raise
+    except Exception:
+        pass
+    second = db.add_photo(str(root / "batch_b.jpg"), "hash-b", 10, 10, 1.0)
+    db.commit_batch()
+    third = db.add_photo(str(root / "batch_c.jpg"), "hash-c", 10, 10, 1.0)
+    db.end_batch()
+    rows = {row["id"] for row in db.all_photos()}
+    assert {first, second, third} <= rows, (rows, first, second, third)
+    db.end_batch()  # calling again must be harmless
+
+
 def main() -> None:
     root = Path(tempfile.mkdtemp(prefix="drishtix-regress-run-"))
     tests = [
@@ -299,6 +324,7 @@ def main() -> None:
         test_update_check_states,
         test_module_names_resolve,
         test_exact_copies_in_other_folders_are_indexed,
+        test_scan_batch_isolates_failures,
     ]
     for test in tests:
         # Each test gets its own folder so database state never leaks between them.

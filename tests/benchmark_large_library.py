@@ -84,11 +84,12 @@ def main() -> None:
     db.init_db()
 
     with mock.patch.object(scanner, "extract_faces", lambda image: []):
-        started = time.perf_counter()
+        started, cpu = time.perf_counter(), time.process_time()
         first = scanner.scan_folder(library, lambda *a: None, lambda: False)
         scan_s = time.perf_counter() - started
+        scan_cpu = time.process_time() - cpu
         print(f"first scan: {first['seen']} indexed, {first['errors']} errors, "
-              f"{scan_s:.1f} s, {first['seen'] / scan_s:.0f} photos/s")
+              f"{scan_s:.1f} s wall, {scan_cpu:.1f} s CPU, {first['seen'] / scan_s:.0f} photos/s")
 
         started = time.perf_counter()
         second = scanner.scan_folder(library, lambda *a: None, lambda: False)

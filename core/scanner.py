@@ -205,6 +205,9 @@ def _video_metadata(path: Path, digest: str) -> tuple[int | None, int | None, fl
         capture.release()
 
 
+BATCH_COMMIT_EVERY = 50
+
+
 def scan_folder(
     folder: str | Path,
     progress: Callable[[int, int, str, int, int, int, int], None],
@@ -222,10 +225,15 @@ def scan_folder(
     cfg = _settings()
     known_faces = KnownFaceIndex()
 
+    # One shared connection per scan instead of one per database call. Committed
+    # every BATCH_COMMIT_EVERY files so progress survives a crash or cancellation.
+    db.begin_batch()
     try:
         for index, path in enumerate(paths, 1):
             if should_cancel():
                 raise ScanCancelled()
+            if index % BATCH_COMMIT_EVERY == 0:
+                db.commit_batch()
             try:
                 digest = file_digest(path)
                 # Skip only a file that is already indexed at this path with the same
@@ -335,6 +343,10 @@ def scan_folder(
         logger.exception("Scan failed")
         ai_warning = ai_warning or f"Scan failed: {exc}"
     finally:
+        try:
+            db.end_batch()
+        except Exception:
+            logger.exception("Could not commit the scan batch")
         try:
             db.finish_scan(scan_id, seen, face_count, skipped, errors, status)
         except Exception:
