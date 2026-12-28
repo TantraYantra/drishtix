@@ -105,3 +105,33 @@ not re-measured on the final build.
 - Acceptance of the face-recognition-off decision for the public build (blocker 1).
 - Approval for a clean Windows account or machine test (blocker 2).
 - Approval to change Windows display scaling for a test (blocker 3).
+
+## Face-recognition hold: verification (code commit ff7317e)
+
+Face recognition is off in the public build (see `docs/FACE_RECOGNITION_LICENSING.md`).
+Results below were run on this PC from the committed tree, Python 3.11.9 x64.
+
+| Check | Result |
+|---|---|
+| pyflakes on `core`, `ui`, `database`, `app_paths.py`, `main.py`, new test | exit 0 |
+| smoke_test_database, test_matching, test_regressions, test_scanner, test_ui_smoke, test_analysis, test_viewer, test_scene | exit 0 each |
+| test_face_release_gate (new; public default, engine and extract refuse, scan indexes without face detection, re-index deletes no label) | 5 of 5 pass |
+| test_models_offline | exit 0 |
+| Frozen self-check, public (`dist\DrishtiX\DrishtiX.exe --self-check --scan`, sample library) | 25 scanned, 0 tags, `face_model_requests` [], `scene_model_requests` [] |
+| Frozen self-check, developer switch on (positive control) | `face_model_requests` records one request; the gate is what stops the download in public mode |
+| Fresh silent install (1.2.0 installer, isolated folder) | exit 0; version 1.2.0; installer log has no download activity |
+| Fresh launch (isolated empty profile) | window "DrishtiX — Your Photos. Your People. Your Memories."; database created; no models folder contents |
+| Migration: 1.1.0-schema library with a confirmed person label (isolated copy) | schema 3 to 6; 24 photos kept; person and labelled face kept; integrity ok; FTS 24; pre-migration backup written |
+| Rescan of the migrated copy (frozen) | 1 new file, 24 skipped, 0 tags, no model requests; label still present |
+| Silent uninstall of both test installs | exit 0 each; test profile data kept |
+| Real profile `%LOCALAPPDATA%\TantraYantra\DrishtiX\models` | exists, 0 entries |
+
+Artifacts (scratchpad, not published):
+
+- `DrishtiX-1.2.0-windows11-x64.zip`: 137,383,880 bytes, SHA-256 `3E129297092E02DBB756B714BD329E45F0FF74D5092C57915C257B504E761849`
+- `DrishtiX-1.2.0-source.zip`: 1,588,624 bytes, SHA-256 `DC35D8239E616D03FDCF8343227FD5D481DBD641360B0400F263EB48A05F9E5A`
+- `DrishtiX-Setup.exe` (1.2.0.0): 89,246,992 bytes, SHA-256 `1D9633F203BFF038AC09A1C4319DD0AE2DE73816FB1715AB245F4F3E706F90DA`
+
+Still open: the owner's acceptance of the face-recognition-off decision; the clean
+Windows account test; display scaling; real-photo tests; an independent audit; PR #1
+(still at its old head). Nothing has been published or merged.
