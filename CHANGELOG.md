@@ -56,6 +56,20 @@ semantic versioning.
 
 ### Performance
 
+- **Scan speed, 2,000 synthetic 1024x768 JPEGs** (face detection stubbed, one run
+  per build on a loaded PC): before, 197.8 s wall / 117.9 s CPU (10 photos/s);
+  after, 87.1 s wall / 60.9 s CPU (23 photos/s). Unchanged rescan: 7.6 s to 2.1 s.
+- **Database work per photo** fell from 36 ms to 2.9 ms (measured in isolation with
+  four helper calls per photo). A scan now shares one connection and commits every
+  50 files; a failing call is rolled back alone (SAVEPOINT).
+- **Thumbnails from 12 MP images** take 24 ms instead of 75 ms (box reduction
+  before the final filter).
+- Correction: the scan decodes each image once. An earlier profile counted
+  copies of an already-decoded image as decodes.
+- Classical analysis and duplicate grouping were not changed. Their differences
+  between runs on this PC are noise.
+- Real 12 MP photos and real face detection will be slower than these figures.
+  Reproduce with `python tests\benchmark_large_library.py 2000`.
 - **Scan time grew with the square of the library.** Every detected face reloaded
   every labelled face vector from the database. Labelled vectors are now loaded
   once per scan and kept in memory, and the settings file is read once per scan
@@ -66,8 +80,10 @@ semantic versioning.
 
 ### Documentation
 
-- README and privacy notes now list the two network requests accurately: the
-  one-time model download, and the update check that runs only when you choose it.
+- README lists the three hosts DrishtiX contacts: github.com (the two pinned face
+  models, only when missing), api.github.com (update check, only when you choose
+  it), and links you click. Model files are no longer fetched from a Hugging Face
+  mirror.
 
 ### Testing
 
