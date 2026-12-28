@@ -135,3 +135,32 @@ Artifacts (scratchpad, not published):
 Still open: the owner's acceptance of the face-recognition-off decision; the clean
 Windows account test; display scaling; real-photo tests; an independent audit; PR #1
 (still at its old head). Nothing has been published or merged.
+
+## Production executable cannot reactivate face recognition (code commit b195bf0)
+
+`core/dev_gate.py` ignores `DRISHTIX_DEV_MODELS` whenever `sys.frozen` is set. The
+face and scene gates use it. Source runs keep the switch for development and tests.
+`tests/test_face_release_gate.py` checks both sides (frozen: off; source: on).
+
+| Check | Result |
+|---|---|
+| Unit tests, all ten test files, pyflakes | exit 0 each (new frozen-build regression test: pass) |
+| Frozen self-check, switch unset | 25 scanned, 0 tags, no face or scene requests |
+| Frozen self-check, `DRISHTIX_DEV_MODELS=1` | still 0 tags, no face or scene requests; `developer_models_enabled` false |
+| Fresh silent install, version 1.2.0, no download lines in log; launch shows window title; database created | pass |
+| Installer over an isolated copy of the 1.1.0-schema library with a confirmed label | schema 3 to 6; 24 photos, person and labelled face kept; integrity ok; FTS 24; backup written |
+| Silent uninstall of both isolated installs | exit 0 |
+
+Artifacts (scratchpad, not published):
+
+- `DrishtiX-1.2.0-windows11-x64.zip`: 137,385,289 bytes, SHA-256 `EDD4C9BBB0D96794C4D41BA853169500EF371D23AC26D4F2016A47F71BE57654`
+- `DrishtiX-1.2.0-source.zip`: 1,589,774 bytes, SHA-256 `34A84CC95E99E637F55D50A605F15444E8DF3C93DCCC82E28B72D6537A49F260`
+- `DrishtiX-Setup.exe` (1.2.0.0): 89,241,707 bytes, SHA-256 `9A66FFB9E1C67FDA563F8EAC0F26DFD458F86958440CF767F675FF855FE63904`
+
+The earlier table above records the pre-change positive control (source-level
+developer switch), which is superseded by this section.
+
+Blockers still open: the clean Windows account test; display scaling; real-photo
+tests; independent audit; PR #1 still at its old head; the live website and the
+published 1.1.0 installer still describe and download the face models. Nothing is
+published, merged or pushed.
