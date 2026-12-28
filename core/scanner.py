@@ -25,7 +25,10 @@ from app_paths import (
     ensure_user_data,
     load_settings,
 )
-from core.recognition import extract_faces, similarity
+from core import image_limits, recognition
+from core.recognition import extract_faces
+from core import scene
+from core.scene import MODEL_ID as SCENE_MODEL_ID, SceneTagger
 from core.thumbnails import save_image_thumbnail
 from database import db
 
@@ -85,10 +88,18 @@ def _read_image(path: Path, raw: bytes | None = None) -> tuple[np.ndarray | None
     data = raw if raw is not None else path.read_bytes()
     try:
         with Image.open(io.BytesIO(data)) as opened:
+            if image_limits.too_large(*opened.size):
+                logger.warning("Skipping %s: %dx%d is above the decode limit", path, *opened.size)
+                return None, None
             upright = ImageOps.exif_transpose(opened).convert("RGB")
             rgb = np.asarray(upright)
         return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), upright
-    except Exception:
+    except Exception as exc:
+        if image_limits.is_truncated_error(exc):
+            # A partly written file. OpenCV would decode it with a grey, missing lower
+            # half, so it is rejected here instead of being indexed as a photo.
+            logger.warning("Skipping %s: the file is incomplete", path)
+            return None, None
         logger.debug("Pillow could not decode %s; trying OpenCV", path, exc_info=True)
     try:
         encoded = np.frombuffer(data, dtype=np.uint8)
@@ -113,17 +124,62 @@ def _exif_date(image: Image.Image) -> str | None:
         return None
 
 
-def _match_face(face_id: int, embedding: bytes) -> None:
-    cfg = _settings()
-    known = db.get_known_embeddings(exclude_face_id=face_id)
-    best: dict[int, float] = {}
-    for item in known:
-        score = similarity(embedding, item["embedding"])
-        person_id = item["person_id"]
-        best[person_id] = max(best.get(person_id, 0.0), score)
-    if not best:
+class KnownFaceIndex:
+    """Labelled face vectors held in memory for one scan or rebuild run.
+
+    The previous matcher reloaded every labelled embedding from SQLite for every
+    detected face, so scan time and memory grew with the square of the library.
+    The index is read once per run, then kept current for assignments the run
+    makes itself. Labels changed by the user during a run are picked up by the
+    next run.
+    """
+
+    def __init__(self) -> None:
+        self._matrices: dict[int, np.ndarray] = {}
+        grouped: dict[int, list[np.ndarray]] = {}
+        for item in db.get_known_embeddings():
+            vector = np.frombuffer(item["embedding"], dtype=np.float32)
+            if vector.size:
+                grouped.setdefault(int(item["person_id"]), []).append(vector)
+        for person_id, vectors in grouped.items():
+            width = vectors[0].size
+            rows = [v for v in vectors if v.size == width]
+            self._matrices[person_id] = _normalised_rows(rows)
+
+    def ranked_scores(self, embedding: bytes) -> list[tuple[int, float]]:
+        """Best cosine similarity per known person, highest first."""
+        vector = np.frombuffer(embedding, dtype=np.float32)
+        norm = float(np.linalg.norm(vector))
+        if not vector.size or norm <= 1e-8:
+            return []
+        vector = vector / norm
+        ranked = []
+        for person_id, matrix in self._matrices.items():
+            if matrix.shape[1] == vector.size:
+                ranked.append((person_id, float(np.max(matrix @ vector))))
+        ranked.sort(key=lambda item: item[1], reverse=True)
+        return ranked
+
+    def add(self, person_id: int, embedding: bytes) -> None:
+        vector = np.frombuffer(embedding, dtype=np.float32).reshape(1, -1)
+        current = self._matrices.get(person_id)
+        if current is not None and current.shape[1] != vector.shape[1]:
+            return
+        self._matrices[person_id] = _normalised_rows(
+            [vector[0]] if current is None else [*current, vector[0]]
+        )
+
+
+def _normalised_rows(rows: list[np.ndarray]) -> np.ndarray:
+    matrix = np.vstack(rows).astype(np.float32, copy=False)
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    return matrix / np.maximum(norms, 1e-8)
+
+
+def _match_face(face_id: int, embedding: bytes, known_faces: KnownFaceIndex, cfg: dict[str, Any]) -> None:
+    ranked = known_faces.ranked_scores(embedding)
+    if not ranked:
         return
-    ranked = sorted(best.items(), key=lambda item: item[1], reverse=True)
     person_id, score = ranked[0]
     second = ranked[1][1] if len(ranked) > 1 else 0.0
     if (
@@ -132,6 +188,7 @@ def _match_face(face_id: int, embedding: bytes) -> None:
         and score - second >= 0.08
     ):
         db.assign_face(face_id, person_id)
+        known_faces.add(person_id, embedding)
     elif score >= cfg.get("review_threshold", 0.38):
         db.create_candidate(face_id, person_id, score)
 
@@ -159,6 +216,9 @@ def _video_metadata(path: Path, digest: str) -> tuple[int | None, int | None, fl
         capture.release()
 
 
+BATCH_COMMIT_EVERY = 50
+
+
 def scan_folder(
     folder: str | Path,
     progress: Callable[[int, int, str, int, int, int, int], None],
@@ -169,20 +229,46 @@ def scan_folder(
     seen = face_count = skipped = errors = 0
     status = "completed"
     ai_warning: str | None = None
-    ai_enabled = True
     ai_tried = False
+    face_ai = recognition.face_recognition_allowed()
     paths = list(iter_images(folder))
     total = max(1, len(paths))
     logger.info("Scanning %s (%d candidate media files)", folder, len(paths))
+    cfg = _settings()
+    known_faces = KnownFaceIndex()
+    tagger = SceneTagger() if scene.tagging_allowed(cfg) else None
+    scene_warning: str | None = None
 
+    # One shared connection per scan instead of one per database call. Each write is
+    # committed when it finishes (see database/db.py connect), so the writes for one
+    # photo are not atomic. Grouping them would hold the write lock through a scan and
+    # make UI writes fail; that is a design change, not made in this release.
+    db.begin_batch()
     try:
         for index, path in enumerate(paths, 1):
             if should_cancel():
                 raise ScanCancelled()
+            if index % BATCH_COMMIT_EVERY == 0:
+                db.commit_batch()
             try:
                 digest = file_digest(path)
-                if db.photo_hash_exists(digest):
+                # Skip only a file that is already indexed at this path with the same
+                # content. Exact copies in other folders are indexed too, so they can
+                # be reviewed as duplicates on the Clean-up page.
+                known = db.photo_by_path(str(path))
+                if known and known.get("file_hash") == digest:
                     skipped += 1
+                    # Photos indexed before smart tags existed are tagged once here.
+                    if (
+                        tagger is not None
+                        and known.get("media_type") != "video"
+                        and known.get("scene_model") != SCENE_MODEL_ID
+                    ):
+                        _, tag_image = _read_image(path)
+                        if tag_image is not None:
+                            scene_warning = scene_warning or _tag_scene(
+                                tagger, int(known["id"]), tag_image, path
+                            )
                     progress(index, total, path.name, seen, face_count, skipped, errors)
                     continue
 
@@ -232,16 +318,18 @@ def scan_folder(
                 else:
                     db.set_photo_category(photo_id, classify_photo(path, width, height, 0))
                     found_faces = []
-                    # Attempt face detection on every file. A transient model
-                    # failure on one photo must never disable AI for the rest.
+                    # Attempt face detection on every file when it is enabled. A transient
+                    # model failure on one photo must never disable AI for the rest.
+                    # When face recognition is off in this build, nothing is detected and no
+                    # model is touched; the photo is still indexed.
                     try:
-                        if should_cancel():
-                            raise ScanCancelled()
-                        found_faces = extract_faces(image_bgr)
-                        ai_tried = True
+                        if face_ai:
+                            if should_cancel():
+                                raise ScanCancelled()
+                            found_faces = extract_faces(image_bgr)
+                            ai_tried = True
                     except RuntimeError as exc:
                         ai_tried = True
-                        ai_enabled = False
                         ai_warning = (
                             "Face recognition is unavailable for this scan. Your photos "
                             "were still indexed. Details: " + str(exc)
@@ -259,7 +347,7 @@ def scan_folder(
                         try:
                             face_id = db.add_face(photo_id, embedding, box, det_score)
                             face_count += 1
-                            _match_face(face_id, embedding)
+                            _match_face(face_id, embedding, known_faces, cfg)
                         except Exception as exc:
                             errors += 1
                             logger.warning(
@@ -267,6 +355,8 @@ def scan_folder(
                             )
                     if found_faces:
                         db.set_photo_category(photo_id, "People")
+                    if tagger is not None and pil_image is not None:
+                        scene_warning = scene_warning or _tag_scene(tagger, photo_id, pil_image, path)
 
                 seen += 1
             except ScanCancelled:
@@ -286,10 +376,19 @@ def scan_folder(
         ai_warning = ai_warning or f"Scan failed: {exc}"
     finally:
         try:
+            db.end_batch()
+        except Exception:
+            logger.exception("Could not commit the scan batch")
+        try:
             db.finish_scan(scan_id, seen, face_count, skipped, errors, status)
         except Exception:
             logger.exception("Could not record scan history")
 
+    if ai_warning is None and scene_warning:
+        ai_warning = (
+            "Smart categories are unavailable for this scan. Your photos were still "
+            "indexed. Details: " + scene_warning
+        )
     result = {
         "seen": seen,
         "faces": face_count,
@@ -303,6 +402,23 @@ def scan_folder(
     }
     logger.info("Scan finished: %s", result)
     return result
+
+
+def _tag_scene(tagger: SceneTagger, photo_id: int, image: Image.Image, path: Path) -> str | None:
+    """Store smart tags for one photo. Returns a warning when the model is unavailable.
+
+    A photo the model cannot classify keeps no tags and is retried on a later scan.
+    A model that cannot load is not retried for each photo in the same scan.
+    """
+    try:
+        tags = tagger.tags_for(image)
+    except RuntimeError as exc:
+        return str(exc)
+    except Exception as exc:
+        logger.warning("[DrishtiX smart tags] %s: %s", path, exc, exc_info=True)
+        return None
+    db.set_scene_tags(photo_id, SCENE_MODEL_ID, tags)
+    return None
 
 
 def classify_photo(path: str | Path, width: int, height: int, face_count: int = 0) -> str:
@@ -325,41 +441,67 @@ def _box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> floa
     return intersection / union if union else 0.0
 
 
+def _match_labels(
+    found: list[tuple[Any, Any, Any]], old_faces: list[dict[str, Any]]
+) -> tuple[dict[int, int], list[dict[str, Any]]]:
+    """Pair re-detected faces with confirmed labels by box overlap, without touching the database.
+
+    Returns (match index -> person id, labelled faces that were not matched).
+    """
+    labelled = [old for old in old_faces if old.get("person_id")]
+    matches: dict[int, int] = {}
+    taken: set[int] = set()
+    for index_found, (box, _embedding, _score) in enumerate(found):
+        candidates = [
+            (old, _box_iou(box, (old["x"], old["y"], old["w"], old["h"])))
+            for old in labelled
+            if old["id"] not in taken
+        ]
+        if candidates:
+            old, overlap = max(candidates, key=lambda item: item[1])
+            if overlap >= 0.30:
+                matches[index_found] = old["person_id"]
+                taken.add(old["id"])
+    unmatched = [old for old in labelled if old["id"] not in taken]
+    return matches, unmatched
+
+
 def reindex_existing(
     progress: Callable[[int, int, str, int, int, int, int], None] | None = None,
     should_cancel: Callable[[], bool] = lambda: False,
 ) -> dict[str, Any]:
     """Rebuild face embeddings, preserving confirmed labels by box overlap.
 
-    Videos are handled by extracting the first frame and running face detection
-    on it, so videos indexed before AI was available are not skipped.
+    Only photos get face detection, matching the scanner: videos are catalogued
+    and are never face-indexed, so they are counted but left untouched.
+
+    Safety rule: a photo's existing face rows are deleted only after detection on
+    that photo has succeeded. If the AI models fail, the run stops before any
+    deletion, so confirmed people are never removed by a failed rebuild.
     """
+    if not recognition.face_recognition_allowed():
+        # Nothing is re-detected and nothing is deleted: existing people and labels stay.
+        return {
+            "seen": 0,
+            "faces": 0,
+            "skipped": 0,
+            "errors": 0,
+            "status": "unavailable",
+            "total": 0,
+            "ai_warning": recognition.FACE_UNAVAILABLE_MESSAGE,
+            "ai_attempted": False,
+        }
     paths = db.all_photos(include_archived=True, include_deleted=True)
     total = max(1, len(paths))
     done = faces = errors = 0
     ai_warning: str | None = None
     rebuilt_face_ids: list[tuple[int, bytes]] = []
-    ai_enabled = True
 
     for index, row in enumerate(paths, 1):
         if should_cancel():
             break
         try:
             if row.get("media_type") == "video":
-                # Extract first frame for face detection on reindex.
-                try:
-                    capture = cv2.VideoCapture(str(row["path"]))
-                    ok, frame = capture.read()
-                    capture.release()
-                    if ok and frame is not None:
-                        found = extract_faces(frame)
-                    else:
-                        found = []
-                except Exception as exc:
-                    ai_enabled = False
-                    ai_warning = f"Face recognition is unavailable: {exc}"
-                    logger.warning("[DrishtiX reindex] AI unavailable: %s", exc)
-                    found = []
                 done += 1
                 if progress:
                     progress(index, total, row["path"], done, faces, 0, errors)
@@ -372,31 +514,37 @@ def reindex_existing(
                     progress(index, total, row["path"], done, faces, 0, errors)
                 continue
             old_faces = db.faces_for_photo(row["id"])
-            found = []
-            if ai_enabled:
-                try:
-                    found = extract_faces(image)
-                except Exception as exc:
-                    ai_enabled = False
-                    ai_warning = f"Face recognition is unavailable: {exc}"
-                    logger.warning("[DrishtiX reindex] AI unavailable: %s", exc)
-                    break
+            try:
+                found = extract_faces(image)
+            except Exception as exc:
+                # Stop here: nothing for this photo or any later photo has been
+                # deleted, so every existing label is still intact.
+                ai_warning = (
+                    "Face recognition is unavailable, so the rebuild stopped. "
+                    "Existing labels were kept. Details: " + str(exc)
+                )
+                logger.warning("[DrishtiX reindex] AI unavailable: %s", exc)
+                break
+            matches, unmatched = _match_labels(found, old_faces)
+            if unmatched:
+                # A confirmed label was not found again. Rebuilding would delete it, so this
+                # photo keeps its existing faces and labels unchanged.
+                logger.warning(
+                    "[DrishtiX reindex] %s: %d labelled face(s) not found again; kept unchanged",
+                    row["path"],
+                    len(unmatched),
+                )
+                done += 1
+                if progress:
+                    progress(index, total, row["path"], done, faces, 0, errors)
+                continue
             db.delete_faces_for_photo(row["id"])
-            restored: set[int] = set()
-            for box, embedding, score in found:
+            for index_found, (box, embedding, score) in enumerate(found):
                 face_id = db.add_face(row["id"], embedding, box, score)
                 faces += 1
                 rebuilt_face_ids.append((face_id, embedding))
-                candidates = [
-                    (old, _box_iou(box, (old["x"], old["y"], old["w"], old["h"])))
-                    for old in old_faces
-                    if old.get("person_id") and old["id"] not in restored
-                ]
-                if candidates:
-                    old, overlap = max(candidates, key=lambda item: item[1])
-                    if overlap >= 0.30:
-                        db.assign_face(face_id, old["person_id"])
-                        restored.add(old["id"])
+                if index_found in matches:
+                    db.assign_face(face_id, matches[index_found])
             db.set_photo_category(
                 row["id"],
                 "People"
@@ -412,10 +560,12 @@ def reindex_existing(
 
     if done == len(paths) and errors == 0 and not should_cancel():
         unassigned_ids = {row["id"] for row in db.unassigned_face_embeddings()}
+        cfg = _settings()
+        known_faces = KnownFaceIndex()
         for face_id, embedding in rebuilt_face_ids:
             if face_id in unassigned_ids:
                 try:
-                    _match_face(face_id, embedding)
+                    _match_face(face_id, embedding, known_faces, cfg)
                 except Exception as exc:
                     errors += 1
                     logger.warning(

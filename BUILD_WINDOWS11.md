@@ -1,4 +1,4 @@
-# DrishtiX 1.1.0 - Windows 11 x64 build notes
+# DrishtiX 1.2.0 - Windows 11 x64 build notes
 
 ## Release target
 
@@ -43,7 +43,7 @@ The script performs a clean, repeatable build:
    ```
 6. Removes the previous `build` and `dist\DrishtiX` directories.
 7. Builds with `python -m PyInstaller --noconfirm --clean DrishtiX.spec`.
-8. Creates `release\DrishtiX-1.1.0-windows11-x64.zip` from
+8. Creates `release\DrishtiX-1.2.0-windows11-x64.zip` from
    `dist\DrishtiX\*`.
 
 ### Outputs
@@ -51,7 +51,7 @@ The script performs a clean, repeatable build:
 ```text
 dist\DrishtiX\DrishtiX.exe
 dist\DrishtiX\_internal\
-release\DrishtiX-1.1.0-windows11-x64.zip
+release\DrishtiX-1.2.0-windows11-x64.zip
 ```
 
 ### Source archive
@@ -65,7 +65,7 @@ package_source.bat
 Output:
 
 ```text
-release\DrishtiX-1.1.0-source.zip
+release\DrishtiX-1.2.0-source.zip
 ```
 
 The source archive includes application source, UI, assets, tests, build files,
@@ -83,7 +83,7 @@ and documentation. It excludes:
 
 - builds a windowed (`console=False`) `DrishtiX.exe`;
 - uses `assets/drishtix_logo.ico` as the executable icon;
-- applies `version_info.txt` (version 1.1.0.0, company TantraYantra);
+- applies `version_info.txt` (version 1.2.0.0, company TantraYantra);
 - collects UniFace, ONNX Runtime, OpenCV, Pillow, and NumPy packages;
 - bundles `assets\` and `VERSION` inside `_internal`;
 - excludes PyTorch, TorchVision, FAISS, and pytest.
@@ -116,7 +116,7 @@ UniFace manages the RetinaFace and AdaFace downloads. DrishtiX sets
 The first model initialization requires internet access. Later inference is
 local. Model files are not included in the source or release archives.
 
-## Automated verification completed for 1.1.0
+## Automated verification history (1.2.0 evidence; 1.2.0 results are in CHANGELOG)
 
 The following checks passed with Python 3.11.9 on Windows 11 x64:
 
@@ -134,7 +134,7 @@ The following checks passed with Python 3.11.9 on Windows 11 x64:
 - Window closed normally and the process exited.
 - Release ZIP contained only `DrishtiX.exe` and `_internal\*`; no development
   database, settings, logs, virtual environments, or build output.
-- Executable metadata reported DrishtiX 1.1.0 and TantraYantra.
+- Executable metadata reported DrishtiX 1.2.0 and TantraYantra.
 
 ## Manual release checks
 
@@ -219,7 +219,7 @@ Use the following to inspect the archive:
 ```powershell
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::OpenRead(
-    (Resolve-Path 'release\DrishtiX-1.1.0-windows11-x64.zip')
+    (Resolve-Path 'release\DrishtiX-1.2.0-windows11-x64.zip')
 )
 $zip.Entries | Select-Object FullName, Length
 $zip.Dispose()

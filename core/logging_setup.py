@@ -15,14 +15,21 @@ _CONFIGURED = False
 
 
 def configure_logging(level: int = logging.INFO) -> logging.Logger:
+    """Send every DrishtiX module's log records to the rotating log file.
+
+    Handlers are attached to the *root* logger on purpose. Modules log through
+    ``logging.getLogger(__name__)`` (e.g. ``core.scanner`` or ``database.db``),
+    which is outside any ``drishtix`` logger tree. Attaching the handler only to
+    a ``drishtix`` logger silently dropped those records, so scan and database
+    failures never reached drishtix.log in the windowed build.
+    """
     global _CONFIGURED
-    logger = logging.getLogger("drishtix")
+    root = logging.getLogger()
     if _CONFIGURED:
-        return logger
+        return logging.getLogger("drishtix")
     _CONFIGURED = True
     ensure_user_data()
-    logger.setLevel(level)
-    logger.propagate = False
+    root.setLevel(level)
     formatter = logging.Formatter(
         "%(asctime)s  %(levelname)-8s  %(name)s  %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
@@ -32,12 +39,12 @@ def configure_logging(level: int = logging.INFO) -> logging.Logger:
             LOG_PATH, maxBytes=1_500_000, backupCount=4, encoding="utf-8"
         )
         file_handler.setFormatter(formatter)
-        logger.addHandler(file_handler)
+        root.addHandler(file_handler)
     except OSError:
         pass
     if sys.stderr is not None:
         stream = logging.StreamHandler(sys.stderr)
         stream.setFormatter(formatter)
-        logger.addHandler(stream)
+        root.addHandler(stream)
     logging.captureWarnings(True)
-    return logger
+    return logging.getLogger("drishtix")

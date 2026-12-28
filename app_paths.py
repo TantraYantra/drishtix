@@ -13,7 +13,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -21,7 +23,7 @@ from typing import Any
 
 APP_NAME = "DrishtiX"
 COMPANY_NAME = "TantraYantra"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 APP_TAGLINE = "Your Photos. Your People. Your Memories."
 
 # The product shipped as "PeopleLens" up to 1.0.0. Its profile is copied once,
@@ -73,6 +75,32 @@ def asset_path(*parts: str) -> Path:
     return APP_DIR.joinpath("assets", *parts)
 
 
+def _consolidate_legacy_database(legacy_db: Path) -> None:
+    """Turn the copied PeopleLens database into drishtix.db, keeping unflushed WAL data.
+
+    Renaming only the main file would leave its -wal file behind, and changes that
+    were not yet checkpointed would be lost. SQLite's backup API reads the database
+    together with its WAL and writes one complete file. The copied legacy files are
+    removed only from the new DrishtiX folder; the PeopleLens originals are not touched.
+    """
+    staging = DATABASE_PATH.with_name(DATABASE_PATH.name + ".migrating")
+    staging.unlink(missing_ok=True)
+    source = sqlite3.connect(str(legacy_db))
+    try:
+        target = sqlite3.connect(str(staging))
+        try:
+            source.backup(target)
+            if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("integrity check failed after migration copy")
+        finally:
+            target.close()
+    finally:
+        source.close()
+    os.replace(staging, DATABASE_PATH)
+    for suffix in ("", "-wal", "-shm"):
+        (legacy_db.parent / (legacy_db.name + suffix)).unlink(missing_ok=True)
+
+
 def migrate_previous_profile() -> None:
     """Copy the pre-rename ``PeopleLens`` profile into the DrishtiX folder once.
 
@@ -101,9 +129,12 @@ def migrate_previous_profile() -> None:
     legacy_db = USER_DATA_DIR / LEGACY_DB_NAME
     if legacy_db.is_file() and not DATABASE_PATH.exists():
         try:
-            legacy_db.replace(DATABASE_PATH)
-        except OSError:
-            logger.warning("Could not rename the migrated database", exc_info=True)
+            _consolidate_legacy_database(legacy_db)
+        except (OSError, sqlite3.Error):
+            # Nothing is marked as migrated, so the next start tries again. The original
+            # PeopleLens folder is untouched in every case.
+            logger.warning("Could not move the migrated database into place", exc_info=True)
+            return
 
     try:
         marker.write_text(
@@ -229,30 +260,73 @@ def windows_prefers_light_theme() -> bool:
         return False
 
 
-def check_for_update() -> dict[str, str] | None:
-    """Check GitHub Releases for a newer version.
+RELEASES_API_URL = "https://api.github.com/repos/TantraYantra/drishtix/releases/latest"
+RELEASES_PAGE_URL = "https://github.com/TantraYantra/drishtix/releases"
 
-    Returns a dict with "tag", "name", and "url" when an update is available,
-    or None when up to date or the check could not complete.
+
+def version_tuple(text: str) -> tuple[int, ...] | None:
+    """Parse ``1.2.3`` (optionally prefixed with ``v``) into comparable integers."""
+    cleaned = str(text or "").strip().lstrip("vV")
+    # "1.2.0-rc1" compares as 1.2.0 here. Pre-releases are not offered as updates anyway.
+    cleaned = re.split(r"[-+]", cleaned, maxsplit=1)[0]
+    parts = cleaned.split(".")
+    try:
+        return tuple(int(part) for part in parts if part != "")
+    except ValueError:
+        return None
+
+
+def check_for_update() -> dict[str, str]:
+    """Ask GitHub Releases whether a newer DrishtiX exists.
+
+    This is the only network request DrishtiX makes outside model downloads, and
+    it runs only when the user chooses *Check for updates*. The request carries
+    nothing except the application version in its User-Agent.
+
+    Returns ``{"status": ...}`` where status is one of:
+
+    ``"available"``  a newer release exists; ``tag``, ``name`` and ``url`` are set,
+    ``"current"``    this is the latest release (or newer than the release page),
+    ``"error"``      GitHub could not be reached or answered; ``message`` says why.
+
+    Keeping "error" separate from "current" stops an offline PC from being told
+    it is up to date.
     """
     import json
+    import urllib.error
     import urllib.request
 
     try:
         req = urllib.request.Request(
-            "https://api.github.com/repos/TantraYantra/drishtix/releases/latest",
-            headers={"User-Agent": "DrishtiX/1.1.0 update-check"},
+            RELEASES_API_URL,
+            headers={
+                "User-Agent": f"DrishtiX/{APP_VERSION} update-check",
+                "Accept": "application/vnd.github+json",
+            },
         )
         with urllib.request.urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        latest_tag = data.get("tag_name", "").lstrip("v")
-        current = APP_VERSION
-        if latest_tag and latest_tag != current:
-            return {
-                "tag": latest_tag,
-                "name": data.get("name", latest_tag),
-                "url": data.get("html_url", "https://github.com/TantraYantra/drishtix/releases"),
-            }
-    except Exception:
-        logger.debug("Update check failed", exc_info=True)
-    return None
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        logger.info("Update check could not complete: %s", exc)
+        return {
+            "status": "error",
+            "message": "DrishtiX could not reach GitHub. Check your internet connection and try again.",
+        }
+
+    latest_tag = str(data.get("tag_name", "")).strip().lstrip("vV")
+    latest = version_tuple(latest_tag)
+    current = version_tuple(APP_VERSION)
+    if not latest or not current:
+        return {"status": "error", "message": "The release information could not be read."}
+    if latest > current:
+        # Only ever open this project's own release pages, never an arbitrary URL.
+        url = str(data.get("html_url") or "")
+        if not url.startswith("https://github.com/TantraYantra/drishtix/"):
+            url = RELEASES_PAGE_URL
+        return {
+            "status": "available",
+            "tag": latest_tag,
+            "name": str(data.get("name") or latest_tag),
+            "url": url,
+        }
+    return {"status": "current"}

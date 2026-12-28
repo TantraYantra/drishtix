@@ -23,7 +23,15 @@ $files = @(
     'requirements.txt',
     'run_windows.bat',
     'VERSION',
-    'version_info.txt'
+    'version_info.txt',
+    'write_manifest.ps1',
+    'LICENSE',
+    'NOTICE',
+    'TRADEMARK.md',
+    'CHANGELOG.md',
+    'SECURITY.md',
+    'CONTRIBUTING.md',
+    'CODE_OF_CONDUCT.md'
 )
 
 foreach ($name in $files) {
@@ -34,7 +42,7 @@ foreach ($name in $files) {
     Copy-Item -LiteralPath $source -Destination (Join-Path $stage $name) -Force
 }
 
-foreach ($dirName in @('assets', 'core', 'database', 'tests', 'ui')) {
+foreach ($dirName in @('assets', 'core', 'database', 'docs', 'installer', 'tests', 'ui')) {
     $sourceDir = Join-Path $root $dirName
     if (-not (Test-Path $sourceDir)) {
         throw "Missing required source directory: $dirName"

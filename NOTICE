@@ -24,40 +24,59 @@ relicense any component.
 The application uses **PyInstaller** (GPL-2.0 with a special exception that
 permits distribution of bundled applications) only as a build tool.
 
-## AI model weights
+## Face recognition models: NOT IN THIS RELEASE
 
-The face detection and recognition models are **not** part of this source
-repository. DrishtiX downloads them at install time or on first use and verifies
-their SHA-256 checksums.
+The public build does not download, bundle, load or run any face detection or
+face recognition model. The face code is held behind a release gate
+(`core/recognition.py`, `FACE_RELEASE_APPROVED`). Your photos are still indexed,
+and any people and labels already in your library are kept.
 
-Both models are distributed under the MIT License:
+Earlier notes in this file, and in the About dialog, described these models as
+MIT-licensed. That was wrong for the model weights. An MIT licence covers the
+source code that loads a model. It does not license the weights or the training
+data behind them. The evidence is recorded in
+`docs/FACE_RECOGNITION_LICENSING.md`.
 
-### RetinaFace (MobileNetV2) — face detection
+Source runs only: with `DRISHTIX_DEV_MODELS=1` the source code can fetch these
+files from the pinned GitHub URLs in `core/recognition.py`, after checking their
+SHA-256. Do not distribute those files.
 
-- Copyright (c) 2024 Yakhyokhuja Valikhujaev
-- Source: https://github.com/yakhyo/retinaface-pytorch
-- Distributed by: https://github.com/yakhyo/uniface
-- License: MIT
+- RetinaFace MobileNetV2 (`retinaface_mnet_v2.onnx`). Source code: MIT (yakhyo/retinaface-pytorch,
+  Copyright (c) 2024 Yakhyokhuja Valikhujaev). Trained on WIDER FACE. The WIDER FACE
+  dataset is published under Creative Commons BY-NC-ND (non-commercial, no derivatives).
+  No primary source establishes a licence for these ONNX weights. The UniFace
+  project states that some of its pretrained weights are not MIT.
+- AdaFace IR-18 (`adaface_ir_18.onnx`). Source code: MIT (mk-minchul/AdaFace,
+  Copyright (c) 2022 Minchul Kim). The authors' LICENSE states that the pretrained
+  models are free to use for non-commercial research and that commercial use
+  requires a licence from Michigan State University. Trained on WebFace4M.
 
-### AdaFace IR-18 — face recognition
+These notes are a record of the sources, not legal advice.
 
-- Copyright (c) 2022 Minchul Kim
-- Source: https://github.com/mk-minchul/AdaFace
-- ONNX export: https://github.com/yakhyo/adaface-onnx
-- Distributed by: https://github.com/yakhyo/uniface
-- License: MIT
+### MobileNetV2 (ImageNet) — smart categories: NOT IN THE PUBLIC RELEASE
 
-The MIT License permits use, copying, modification, and redistribution, and
-requires this copyright notice to travel with the software.
+Status: the public release does not download, bundle or run this model. The
+code is kept behind a release gate (`core/scene.py`, `MODEL_RELEASE_APPROVED`).
+Reason: the ImageNet access agreement limits use of the dataset to non-commercial
+research and educational purposes. Whether that restriction extends to weights
+trained on ImageNet is unsettled. Its Apache-2.0 licence covers the weights'
+code and file, not the training-data terms. Shipping this model commercially
+needs a legal decision or a replacement.
 
-### Training data
-
-The upstream authors trained these weights on research datasets (WIDER FACE
-for RetinaFace, WebFace260M/WebFace4M for AdaFace) whose own terms are limited
-to non-commercial research. The authors released the resulting **weights**
-under MIT and state no further restriction, and UniFace's licence page lists
-both as MIT. This notice records that provenance so downstream users can make
-their own judgement; it is not legal advice.
+- Model: MobileNetV2, ONNX file `mobilenetv2-7.onnx` (ONNX Model Zoo)
+- Source: https://github.com/onnx/models (validated/vision/classification/mobilenet)
+- License: Apache License 2.0 (the Model Zoo `LICENSE` file)
+- Original architecture: Sandler et al., MobileNetV2 (Google)
+- Trained on ImageNet (ILSVRC 2012). ImageNet's access terms
+  (https://image-net.org) state non-commercial research use. The upstream weights
+  are published under Apache-2.0, but the training-data terms are a separate
+  question you should judge for your use. This is not legal advice.
+- Class names in `core/scene_labels.txt` come from the Model Zoo `synset.txt`
+  (WordNet names; WordNet is distributed under a permissive licence).
+- DrishtiX does not include this model in the installer, and the public build
+  never downloads or runs it. Source runs (`DRISHTIX_DEV_MODELS=1`) download
+  it once from the pinned GitHub URL above and check its SHA-256
+  (`c1c51358…d042f`) before use.
 
 If you need a stack with no dataset ambiguity, EdgeFace (BSD-3-Clause, Idiap
 Research Institute) and OpenCV YuNet (MIT) are drop-in alternatives.

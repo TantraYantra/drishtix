@@ -154,7 +154,7 @@ def main() -> None:
         for _ in range(80):
             app.update()
             time.sleep(0.03)
-            if sum(1 for tile in grid.tiles if tile["frame"].image) >= 20:
+            if sum(1 for tile in grid.tiles if getattr(tile["frame"], "image", None)) >= 20:
                 break
         loaded = sum(1 for tile in grid.tiles if getattr(tile["frame"], "image", None))
         assert loaded >= 20, f"only {loaded} thumbnails loaded"
@@ -169,6 +169,7 @@ def main() -> None:
             app.show_unassigned,
             app.show_review,
             app.show_other_photos,
+            app.show_cleanup,
             app.show_history,
             app.show_signature if hasattr(app, "show_signature") else None,
             app.show_settings,

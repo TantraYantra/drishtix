@@ -7,6 +7,7 @@ loading, and a single shared database path.
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import subprocess
 import threading
@@ -33,9 +34,14 @@ from app_paths import (
     windows_prefers_light_theme,
     check_for_update,
 )
+from core import analysis
+from core import library_analysis
+from core.library_analysis import analyse_library
 from core.matching import match_person_across_library
 from core.scanner import reindex_existing, scan_folder
 from core.thumbnails import crop_face
+from core import scene
+from core import recognition as recognition_module
 from database import db
 from ui.theme import Fonts, Theme, apply_ttk_styles, get_theme
 from ui.widgets import (
@@ -96,7 +102,7 @@ class NavItem(tk.Frame):
             width=2,
             anchor="center",
         )
-        self.icon.pack(side="left", padx=(10, 2), pady=7)
+        self.icon.pack(side="left", padx=(10, 2), pady=4)
         self.text = tk.Label(
             self,
             text=label,
@@ -105,12 +111,28 @@ class NavItem(tk.Frame):
             font=app.fonts.text(9),
             anchor="w",
         )
-        self.text.pack(side="left", fill="x", expand=True, padx=(0, 10), pady=7)
+        self.text.pack(side="left", fill="x", expand=True, padx=(0, 10), pady=4)
         bind_tree(self, "<Button-1>", self._click)
         bind_tree(self, "<Enter>", self._enter)
         bind_tree(self, "<Leave>", self._leave)
-        bind_tree(self, "<space>", self._click)
-        bind_tree(self, "<Return>", self._click)
+        # Keyboard: Tab reaches each item, Enter/Space opens it, Up/Down move between items.
+        self.configure(takefocus=True, highlightthickness=0)
+        self.bind("<FocusIn>", self._focus_in, add="+")
+        self.bind("<FocusOut>", self._focus_out, add="+")
+        self.bind("<space>", self._click, add="+")
+        self.bind("<Return>", self._click, add="+")
+        self.bind("<Up>", lambda _e: app.move_nav_focus(self, -1), add="+")
+        self.bind("<Down>", lambda _e: app.move_nav_focus(self, 1), add="+")
+
+    def _focus_in(self, _event=None) -> None:
+        self.indicator.configure(bg=self.app.theme.cyan, width=3)
+        self.configure(bg=self.app.theme.hover)
+        for child in (self.icon, self.text):
+            child.configure(bg=self.app.theme.hover)
+
+    def _focus_out(self, _event=None) -> None:
+        if not self._active:
+            self._leave()
 
     def _click(self, _event=None) -> None:
         self.command()
@@ -179,8 +201,8 @@ class DrishtiXApp(tk.Tk):
                 "The local library database could not be opened.\n\n"
                 f"Location:\n{db.DB_PATH}\n\n"
                 f"Details: {exc}\n\n"
-                "Your original photos were not modified. A safety backup is kept in\n"
-                f"{USER_DATA_DIR / 'backups'}.",
+                "Your original photos were not modified. Any safety backup that was made is\n"
+                f"kept in {USER_DATA_DIR / 'backups'}.",
             )
             raise
 
@@ -198,6 +220,7 @@ class DrishtiXApp(tk.Tk):
         self._debounce_jobs: dict[str, str] = {}
         self._showing_error = False
         self._viewer_windows: list[tk.Toplevel] = []
+        self._viewer_sequence: list[dict[str, Any]] = []
         self._toast_label: tk.Label | None = None
         self._toast_after_id: str | None = None
         self._undo_photo: dict[str, Any] | None = None
@@ -208,6 +231,8 @@ class DrishtiXApp(tk.Tk):
         self.bind_all("<Control-f>", lambda _event: self.show_smart_search())
         self.bind_all("<Control-o>", lambda _event: self.start_scan())
         self.bind_all("<Control-s>", lambda _event: self.start_scan())
+        self.bind_all("<F1>", lambda _event: self.show_shortcuts())
+        self.bind_all("<Control-slash>", lambda _event: self.show_shortcuts())
         self.after(80, self._poll_tasks)
         self.show_dashboard()
 
@@ -368,6 +393,7 @@ class DrishtiXApp(tk.Tk):
                 [
                     ("Smart Search", "\uE721", self.show_smart_search),
                     ("Other Photos", "\uE8B9", self.show_other_photos),
+                    ("Clean-up", "\uE9D9", self.show_cleanup),
                     ("Scan History", "\uE81C", self.show_history),
                 ],
             ),
@@ -380,10 +406,10 @@ class DrishtiXApp(tk.Tk):
                 fg=self.sidebar_muted,
                 font=self.fonts.text(7, "bold"),
                 anchor="w",
-            ).pack(fill="x", padx=22, pady=(15, 5))
+            ).pack(fill="x", padx=22, pady=(9, 2))
             for label, icon, command in entries:
                 item = NavItem(nav_inner, icon, label, command, self)
-                item.pack(fill="x", padx=10, pady=1)
+                item.pack(fill="x", padx=10, pady=0)
                 self.nav_items[label] = item
 
         fixed = tk.Frame(self.sidebar, bg=self.sidebar_bg)
@@ -430,7 +456,6 @@ class DrishtiXApp(tk.Tk):
         row.pack(fill="x")
 
         header = tk.Frame(row, bg=self.theme.bg)
-        header.pack(side="left", fill="x", expand=True)
         self.page_title = tk.Label(
             header,
             text="",
@@ -452,6 +477,9 @@ class DrishtiXApp(tk.Tk):
 
         actions = tk.Frame(row, bg=self.theme.bg)
         actions.pack(side="right")
+        # Pack the actions before the title so the buttons keep their width on narrow
+        # windows; the title block then takes the remaining space and may shrink.
+        header.pack(side="left", fill="x", expand=True)
         self.top_status = tk.Label(
             actions,
             text="●  READY",
@@ -621,6 +649,15 @@ class DrishtiXApp(tk.Tk):
         for name, item in self.nav_items.items():
             item.set_active(name == label)
 
+    def move_nav_focus(self, current: "NavItem", step: int) -> str:
+        """Move keyboard focus to the next or previous navigation item."""
+        items = list(self.nav_items.values())
+        if current not in items:
+            return "break"
+        target = items[(items.index(current) + step) % len(items)]
+        target.focus_set()
+        return "break"
+
     def _panel(self, parent: tk.Misc, padx: int = 20, pady: int = 18):
         outer = tk.Frame(
             parent,
@@ -657,6 +694,8 @@ class DrishtiXApp(tk.Tk):
                         self._on_task_done(kind, payload)
                     elif event == "error":
                         self._on_task_error(kind, payload)
+                    elif event == "update":
+                        self._show_update_result(payload)
                 except Exception:
                     logger.exception("Task event handler failed")
         except Exception:
@@ -700,7 +739,8 @@ class DrishtiXApp(tk.Tk):
             else:
                 self._task_queue.put(("done", kind, result))
 
-        threading.Thread(target=runner, daemon=True, name=f"pl-{kind}").start()
+        self._task_thread = threading.Thread(target=runner, daemon=True, name=f"pl-{kind}")
+        self._task_thread.start()
 
     def _set_task_ui(self, active: bool, title: str = "") -> None:
         if active:
@@ -743,6 +783,8 @@ class DrishtiXApp(tk.Tk):
         self._refresh_current_page(scan_result=result if kind == "scan" else None)
         if kind == "scan":
             self._show_scan_summary(result)
+        elif kind == "analyse":
+            self._show_analysis_summary(result)
         else:
             self._show_reindex_summary(result)
 
@@ -863,6 +905,8 @@ class DrishtiXApp(tk.Tk):
             self.show_trash()
         elif page == "Other Photos":
             self.show_other_photos()
+        elif page == "Clean-up":
+            self.show_cleanup()
         elif page == "People":
             self.show_people()
         elif page == "Unassigned Faces":
@@ -913,7 +957,7 @@ class DrishtiXApp(tk.Tk):
             "Everything is indexed and searched on this device."
             if stats["photos"]
             else "Choose a folder and DrishtiX will index your photos and videos locally. "
-            "Face recognition is optional and never uploads your library."
+            "Face recognition is not in this release. Nothing from your library is uploaded."
         )
         tk.Label(
             hero_left,
@@ -1798,8 +1842,8 @@ class DrishtiXApp(tk.Tk):
                     self.fonts,
                     "\uE721",
                     "No matches in this library.",
-                    "Smart Search is metadata-aware: it searches filenames, people, dates, "
-                    "categories, favorites and media types. It does not claim visual scene recognition.",
+                    "Smart Search searches filenames, people, dates, categories, favorites "
+                    "and media types.",
                 ).pack(anchor="w", pady=22)
                 return
             grid = PhotoGrid(
@@ -2228,9 +2272,8 @@ class DrishtiXApp(tk.Tk):
                 self.fonts,
                 "\uE77B",
                 "No unassigned faces found.",
-                "This is expected if no faces have been detected yet. Face detection runs locally "
-                "and the model downloads once on first use. If your library already has photos, "
-                "you can rebuild the face index now.",
+                "Face recognition is not in this release, so no faces are detected in new photos. "
+                "Existing people and labels are kept.",
                 "Rebuild face index",
                 self._start_reindex,
                 "Scan a folder",
@@ -2441,6 +2484,103 @@ class DrishtiXApp(tk.Tk):
 
     # ------------------------------------------------------------ other photos
 
+    # ------------------------------------------------------------- clean-up
+
+    CLEANUP_SECTION_LIMIT = 300
+
+    def _start_analysis(self) -> None:
+        if self._task_active:
+            messagebox.showinfo("Please wait", "Another library task is already running.")
+            return
+        self._begin_task(
+            "analyse",
+            "Analysing photos for duplicates and quality",
+            lambda progress, cancel: analyse_library(progress, cancel),
+        )
+
+    def _show_analysis_summary(self, result: dict[str, Any]) -> None:
+        messagebox.showinfo(
+            "Analysis finished",
+            f"Photos analysed: {result.get('seen', 0):,}\n"
+            f"Photos with a quality suggestion: {result.get('flagged', 0):,}\n"
+            f"Errors: {result.get('errors', 0):,}"
+            + ("\n\nAnalysis was cancelled; run it again to finish." if result.get("status") == "cancelled" else ""),
+        )
+        if self._current_page == "Clean-up":
+            self.show_cleanup()
+
+    def _cleanup_heading(self, text: str, note: str = "") -> None:
+        tk.Label(
+            self.content, text=text, bg=self.theme.bg, fg=self.theme.text,
+            font=self.fonts.display(12, "bold"), anchor="w",
+        ).pack(anchor="w", pady=(18, 0))
+        if note:
+            tk.Label(
+                self.content, text=note, bg=self.theme.bg, fg=self.theme.muted,
+                font=self.fonts.text(9), wraplength=900, justify="left", anchor="w",
+            ).pack(anchor="w", pady=(2, 8))
+
+    def show_cleanup(self) -> None:
+        self.clear(
+            "Clean-up",
+            "Suggestions only. Nothing on this page is deleted, moved or changed.",
+        )
+        header = tk.Frame(self.content, bg=self.theme.bg)
+        header.pack(fill="x", pady=(0, 6))
+        make_button(
+            header, "Analyse library", self._start_analysis, self.theme, self.fonts, "primary"
+        ).pack(side="left")
+        tk.Label(
+            header,
+            text="Runs on this PC using classical image measurements. It loads no model "
+                 "and sends nothing anywhere. Re-run after new scans.",
+            bg=self.theme.bg, fg=self.theme.muted, font=self.fonts.text(9),
+            wraplength=640, justify="left",
+        ).pack(side="left", padx=(14, 0))
+
+        groups = library_analysis.duplicate_groups()
+        exact, similar = groups["exact"], groups["similar"]
+        self._cleanup_heading(
+            f"Duplicates  ·  {len(exact)} exact, {len(similar)} visually similar",
+            "Exact copies have identical bytes. Visually similar photos look alike after resizing "
+            "or re-saving. Compare them in the viewer, then remove the extras yourself in your file manager.",
+        )
+        if not exact and not similar:
+            tk.Label(self.content, text="No duplicate groups found. Run Analyse library to check for similar photos.",
+                     bg=self.theme.bg, fg=self.theme.muted, font=self.fonts.text(9), anchor="w").pack(anchor="w")
+        for label, collection in (("Exact copy", exact), ("Similar", similar)):
+            for group in collection[: self.CLEANUP_SECTION_LIMIT // 10]:
+                tk.Label(
+                    self.content, text=f"{label} group · {len(group)} photos", bg=self.theme.bg,
+                    fg=self.theme.cyan, font=self.fonts.text(9, "bold"), anchor="w",
+                ).pack(anchor="w", pady=(10, 2))
+                rows = group
+                PhotoGrid(self.content, self, rows, on_open=self.open_photo).pack(fill="x")
+
+        for flag, title, note in (
+            (analysis.FLAG_BLURRY, "Possibly blurry",
+             "Low edge detail. Some deliberate bokeh or night shots look blurry to this check."),
+            (analysis.FLAG_DARK, "Very dark",
+             "Average brightness is very low. A silhouette or night shot can be intentional."),
+            (analysis.FLAG_OVEREXPOSED, "Overexposed",
+             "Average brightness is very high. Bright scenes can also be intentional."),
+            (analysis.FLAG_LOW_RES, "Low resolution",
+             "Shorter side is under 480 px. Fine for messages, weak for prints."),
+        ):
+            rows = db.photos_with_flag(flag)
+            self._cleanup_heading(f"{title}  ·  {len(rows):,}", note)
+            if rows:
+                PhotoGrid(self.content, self, rows[: self.CLEANUP_SECTION_LIMIT], on_open=self.open_photo).pack(fill="x")
+
+        for scene_name in ("Screenshot", "Document"):
+            rows = db.photos_with_scene(scene_name)
+            self._cleanup_heading(
+                f"{scene_name}s  ·  {len(rows):,}",
+                "Detected from the file name, screen shape, or a near-white page. Verify before relying on it.",
+            )
+            if rows:
+                PhotoGrid(self.content, self, rows[: self.CLEANUP_SECTION_LIMIT], on_open=self.open_photo).pack(fill="x")
+
     def show_other_photos(self) -> None:
         self.clear(
             "Other Photos",
@@ -2557,6 +2697,14 @@ class DrishtiXApp(tk.Tk):
             recognition_inner, text="RECOGNITION", bg=self.theme.panel, fg=self.theme.accent,
             font=self.fonts.text(7, "bold"), anchor="w"
         ).pack(anchor="w", pady=(0, 8))
+        if not recognition_module.face_recognition_allowed():
+            tk.Label(
+                recognition_inner,
+                text="Face recognition is not available in this release. The settings below "
+                     "apply if it is enabled later; existing people and labels are kept.",
+                bg=self.theme.panel, fg=self.theme.amber, font=self.fonts.text(9),
+                anchor="w", justify="left", wraplength=760,
+            ).pack(anchor="w", pady=(0, 8))
         auto = tk.BooleanVar(value=bool(cfg.get("auto_assign", False)))
         tk.Checkbutton(
             recognition_inner,
@@ -2571,6 +2719,23 @@ class DrishtiXApp(tk.Tk):
             anchor="w",
             cursor="hand2",
         ).pack(anchor="w", pady=(0, 10))
+        smart = tk.BooleanVar(value=bool(cfg.get("smart_categories", True)))
+        smart_box = tk.Checkbutton(
+            recognition_inner,
+            text="Tag photos by what they show (smart categories, runs on this PC)",
+            variable=smart,
+            bg=self.theme.panel,
+            fg=self.theme.text,
+            selectcolor=self.theme.panel2,
+            activebackground=self.theme.panel,
+            activeforeground=self.theme.text,
+            font=self.fonts.text(9),
+            anchor="w",
+            cursor="hand2",
+        )
+        # Shown only where the model may run (development builds); the public release hides it.
+        if scene.tagging_allowed({"smart_categories": True}):
+            smart_box.pack(anchor="w", pady=(0, 10))
         review_var = tk.DoubleVar(value=float(cfg.get("review_threshold", 0.38)))
         auto_var = tk.DoubleVar(value=float(cfg.get("auto_threshold", 0.52)))
 
@@ -2615,6 +2780,14 @@ class DrishtiXApp(tk.Tk):
             0.90,
             "Only used when automatic assignment is enabled. Keep this high until you trust the results.",
         )
+        if not recognition_module.face_recognition_allowed():
+            # The gate is closed in this build: show the values but do not let them be changed.
+            for widget in recognition_inner.winfo_children():
+                if isinstance(widget, tk.Checkbutton):
+                    widget.configure(state="disabled")
+                elif isinstance(widget, ttk.Scale):
+                    widget.state(["disabled"])
+
         tk.Label(
             recognition_inner,
             text="Similarity thresholds are model-dependent. Review suggestions visually; they are not identity verification.",
@@ -2674,6 +2847,7 @@ class DrishtiXApp(tk.Tk):
                 {
                     "theme": theme_var.get(),
                     "auto_assign": bool(auto.get()),
+                    "smart_categories": bool(smart.get()) if scene.tagging_allowed({"smart_categories": True}) else cfg.get("smart_categories", True),
                     "review_threshold": round(float(review_var.get()), 3),
                     "auto_threshold": round(float(auto_var.get()), 3),
                 }
@@ -2723,23 +2897,66 @@ class DrishtiXApp(tk.Tk):
         )
 
     def _check_for_update(self) -> None:
-        update = check_for_update()
-        if update is None:
+        """Run the update check off the UI thread so the window never freezes."""
+        self._set_status("Checking for updates...", self.theme.muted)
+
+        def worker() -> None:
+            try:
+                result = check_for_update()
+            except Exception as exc:  # defensive: the check itself never raises
+                logger.exception("Update check crashed")
+                result = {"status": "error", "message": str(exc)}
+            # Tk must only be touched from the UI thread, so hand the result to
+            # the existing task queue; _poll_tasks shows it on the main thread.
+            self._task_queue.put(("update", "update", result))
+
+        threading.Thread(target=worker, daemon=True, name="pl-update-check").start()
+
+    def _show_update_result(self, update: dict[str, str]) -> None:
+        if not self._task_active:
+            self._set_status("Ready", self.theme.muted)
+        status = update.get("status")
+        if status == "available":
+            if messagebox.askyesno(
+                "Update available",
+                f"DrishtiX {update['tag']} is available (you are running "
+                f"{self.version}).\n\n{update['name']}\n\nOpen the release page?",
+            ):
+                webbrowser.open(update["url"])
+        elif status == "current":
             messagebox.showinfo(
                 "Check for updates",
-                "You are already running the latest version, or the update check "
-                "could not reach GitHub. Try again later.",
+                f"You are running the latest version of DrishtiX ({self.version}).",
             )
-            return
-        result = messagebox.askyesno(
-            "Update available",
-            f"DrishtiX {update['tag']} is available (you are running "
-            f"{self.version}).\n\n{update['name']}\n\nOpen the release page?",
-        )
-        if result:
-            webbrowser.open(update["url"])
+        else:
+            messagebox.showwarning(
+                "Check for updates",
+                update.get("message")
+                or "The update check could not be completed. Try again later.",
+            )
 
     # ----------------------------------------------------------------- about
+
+    SHORTCUTS = (
+        ("Ctrl+O or Ctrl+S", "Scan a folder for new photos"),
+        ("Ctrl+F", "Open Smart Search"),
+        ("F1 or Ctrl+/", "Show this list"),
+        ("Photo viewer: Left / Right", "Previous and next photo in the current view"),
+        ("Photo viewer: Home / End", "First and last photo in the current view"),
+        ("Photo viewer: + / - / 0", "Zoom in, zoom out, fit to window"),
+        ("Photo viewer: double-click", "Zoom to fit or back to full view"),
+        ("Photo viewer: drag", "Pan when zoomed in"),
+        ("Photo viewer: F11", "Toggle full screen"),
+        ("Photo viewer: Esc", "Leave full screen, then close the viewer"),
+    )
+
+    def show_shortcuts(self) -> None:
+        lines = [f"{keys:<30} {action}" for keys, action in self.SHORTCUTS]
+        messagebox.showinfo(
+            "Keyboard shortcuts",
+            "\n".join(lines) + "\n\nThe original photo is never changed by any shortcut.",
+            parent=self,
+        )
 
     def show_about(self) -> None:
         self.clear("About DrishtiX", "A local-first product from TantraYantra.")
@@ -2817,25 +3034,25 @@ class DrishtiXApp(tk.Tk):
             (
                 "Built local-first",
                 "Your original photos and videos stay in their existing folders. DrishtiX stores a "
-                "local library index, albums, thumbnails and face-recognition data on this computer. "
-                "AI inference runs locally after its models have been downloaded.",
+                "local library index, albums, thumbnails and any face data already on this computer. "
+                "In this release, face recognition is off: DrishtiX does not download or run face "
+                "models, and it does not add faces to new photos.",
             ),
             (
                 "Search scope",
-                "Smart Search is metadata-aware. It searches filenames, people you have named, dates, "
-                "categories, favorites and media types. It does not claim visual scene understanding "
-                "and never sends your library off-device.",
+                "Smart Search searches filenames, people you have named, dates, categories, "
+                "favorites and media types. Nothing is sent off-device.",
             ),
             (
                 "Data location",
                 f"{USER_DATA_DIR}\nDatabase: {db.DB_PATH}\nLog: {LOG_PATH}",
             ),
             (
-                "AI models and licenses",
-                "RetinaFace (MobileNetV2) face detection, MIT, \u00a9 2024 Yakhyokhuja "
-                "Valikhujaev. AdaFace IR-18 face recognition, MIT, \u00a9 2022 Minchul "
-                "Kim. Both are distributed by the UniFace project. The full third-party "
-                "notices ship with the application as NOTICE.",
+                "Licenses",
+                "DrishtiX's source code is MIT-licensed. Face models are not included in this "
+                "release, because the terms of their training data and weights do not clearly "
+                "allow commercial distribution. Their MIT licence covers only the code that "
+                "loads them. The full third-party notices ship with the application as NOTICE.",
             ),
         ]
         for title, body in sections:
@@ -2859,7 +3076,21 @@ class DrishtiXApp(tk.Tk):
 
     # ---------------------------------------------------------------- viewer
 
-    def open_photo(self, photo: dict[str, Any] | str) -> None:
+    def set_viewer_sequence(self, photos) -> None:
+        """Remember the grid's ordered photos so the viewer can step to neighbours."""
+        self._viewer_sequence = [photo for photo in photos if isinstance(photo, dict)]
+
+    def _viewer_neighbours(self, photo: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
+        sequence = self._viewer_sequence
+        key_id, key_path = photo.get("id"), str(photo.get("path", ""))
+        for index, candidate in enumerate(sequence):
+            if key_id is not None and candidate.get("id") == key_id:
+                return sequence, index
+            if not key_id and str(candidate.get("path", "")) == key_path:
+                return sequence, index
+        return [photo], 0
+
+    def open_photo(self, photo: dict[str, Any] | str, *, replace: tk.Toplevel | None = None) -> tk.Toplevel | None:
         if isinstance(photo, str):
             photo = db.photo_by_path(photo) or {"path": photo, "media_type": "image"}
         path = Path(str(photo.get("path", "")))
@@ -2879,15 +3110,56 @@ class DrishtiXApp(tk.Tk):
                     )
                     self._refresh_current_page()
             return
+        sequence, index = self._viewer_neighbours(photo)
+        geometry, fullscreen = "1180x860", False
+        if replace is not None and replace.winfo_exists():
+            geometry = replace.geometry().split("+", 1)[0]
+            fullscreen = bool(replace.attributes("-fullscreen"))
         window = tk.Toplevel(self)
         self._viewer_windows.append(window)
         window.title(path.name)
         window.configure(bg="#05080f")
-        window.geometry("1180x860")
+        window.geometry(geometry)
         window.minsize(720, 480)
         window.transient(self)
-        window.bind("<Escape>", lambda _event: window.destroy())
+        window.focus_force()
+
+        def leave(_event=None) -> str:
+            if window.attributes("-fullscreen"):
+                window.attributes("-fullscreen", False)
+            else:
+                window.destroy()
+            return "break"
+
+        def toggle_fullscreen(_event=None) -> str:
+            window.attributes("-fullscreen", not window.attributes("-fullscreen"))
+            return "break"
+
+        def step(delta: int) -> str:
+            target = index + delta
+            if 0 <= target < len(sequence):
+                self.open_photo(sequence[target], replace=window)
+            else:
+                self._show_toast("No more photos in this view")
+            return "break"
+
+        window.bind("<Escape>", leave)
+        window.bind("<F11>", toggle_fullscreen)
+        window.bind("<Left>", lambda _e: step(-1))
+        window.bind("<Right>", lambda _e: step(1))
+        window.bind("<Prior>", lambda _e: step(-1))
+        window.bind("<Next>", lambda _e: step(1))
+        def jump(target: int) -> str:
+            if target != index:
+                self.open_photo(sequence[target], replace=window)
+            return "break"
+
+        window.bind("<Home>", lambda _e: jump(0))
+        window.bind("<End>", lambda _e: jump(len(sequence) - 1))
         window.bind("<Destroy>", lambda event: self._forget_viewer(event, window))
+        if fullscreen:
+            window.attributes("-fullscreen", True)
+        window.after(50, lambda: window.winfo_exists() and window.focus_force())
 
         top = tk.Frame(window, bg="#05080f", padx=18, pady=12)
         top.pack(fill="x")
@@ -2902,6 +3174,16 @@ class DrishtiXApp(tk.Tk):
         make_button(
             top, "Close", window.destroy, self.theme, self.fonts, "ghost", padx=10, pady=5
         ).pack(side="right")
+        make_button(
+            top, "Next  \u203a", lambda: step(1), self.theme, self.fonts, "secondary", padx=10, pady=5
+        ).pack(side="right", padx=(6, 0))
+        tk.Label(
+            top, text=f"{index + 1} of {len(sequence)}", bg="#05080f", fg=self.theme.muted,
+            font=self.fonts.text(9),
+        ).pack(side="right", padx=(0, 6))
+        make_button(
+            top, "\u2039  Previous", lambda: step(-1), self.theme, self.fonts, "secondary", padx=10, pady=5
+        ).pack(side="right", padx=(0, 6))
 
         if photo.get("media_type") == "video":
             self._open_video(str(path), window)
@@ -2920,6 +3202,10 @@ class DrishtiXApp(tk.Tk):
                 meta_bits.append(duration)
         if photo.get("category"):
             meta_bits.append(str(photo["category"]))
+        if photo.get("id"):
+            top_tags = list(db.scene_tags(int(photo["id"])))[:2]
+            if top_tags:
+                meta_bits.append(", ".join(top_tags))
         if photo.get("date_taken"):
             meta_bits.append(display_date(photo["date_taken"]))
         tk.Label(
@@ -2994,6 +3280,14 @@ class DrishtiXApp(tk.Tk):
                 padx=10,
                 pady=6,
             ).pack(side="right", padx=(6, 0))
+        tk.Label(
+            window,
+            text="\u2190 \u2192 previous / next     + \u2212 0 zoom     drag to pan     F11 full screen     Esc close",
+            bg="#05080f", fg=self.theme.dim, font=self.fonts.text(8), anchor="w",
+        ).pack(side="bottom", fill="x", padx=18, pady=(0, 2))
+        if replace is not None and replace.winfo_exists():
+            replace.destroy()
+        return window
 
     def _forget_viewer(self, event, window: tk.Toplevel) -> None:
         if event.widget is window and window in self._viewer_windows:
@@ -3002,8 +3296,8 @@ class DrishtiXApp(tk.Tk):
     def _show_image_viewer(self, window: tk.Toplevel, path: Path) -> None:
         holder = tk.Frame(window, bg="#05080f")
         holder.pack(fill="both", expand=True, padx=16, pady=(0, 8))
-        label = tk.Label(holder, bg="#05080f")
-        label.pack(fill="both", expand=True)
+        canvas = tk.Canvas(holder, bg="#05080f", highlightthickness=0, bd=0, cursor="fleur")
+        canvas.pack(fill="both", expand=True)
         try:
             original = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
         except Exception as exc:
@@ -3016,32 +3310,93 @@ class DrishtiXApp(tk.Tk):
                 justify="left",
             ).pack(expand=True)
             return
-        state = {"image": original, "after": None, "label": label}
+        image_w, image_h = original.size
+        # zoom 1.0 is "fit to window"; larger values magnify around the centre point.
+        state = {"zoom": 1.0, "cx": image_w / 2, "cy": image_h / 2, "after": None, "drag": None, "photo": None}
+        ZOOM_MIN, ZOOM_MAX = 1.0, 8.0
+        window.viewer_state = state  # read by tests/test_viewer.py
 
-        def render(event=None):
-            if event is not None:
-                width = max(200, event.width - 48)
-                height = max(160, event.height - 24)
-            else:
-                width = max(200, holder.winfo_width() - 48)
-                height = max(160, holder.winfo_height() - 24)
-            copy = original.copy()
-            copy.thumbnail((width, height), Image.Resampling.LANCZOS)
-            photo = ImageTk.PhotoImage(copy)
-            label.configure(image=photo)
-            label.image = photo
-
-        def resize(event):
-            if event.widget is not holder:
+        def render() -> None:
+            state["after"] = None
+            if not canvas.winfo_exists():
                 return
+            cw, ch = max(canvas.winfo_width(), 200), max(canvas.winfo_height(), 160)
+            fit = min(cw / image_w, ch / image_h)
+            scale = fit * state["zoom"]
+            region_w, region_h = cw / scale, ch / scale
+            if region_w >= image_w:
+                cx = image_w / 2
+            else:
+                cx = min(max(state["cx"], region_w / 2), image_w - region_w / 2)
+            if region_h >= image_h:
+                cy = image_h / 2
+            else:
+                cy = min(max(state["cy"], region_h / 2), image_h - region_h / 2)
+            state["cx"], state["cy"] = cx, cy
+            box = (
+                max(0, round(cx - region_w / 2)),
+                max(0, round(cy - region_h / 2)),
+                min(image_w, round(cx + region_w / 2)),
+                min(image_h, round(cy + region_h / 2)),
+            )
+            crop = original.crop(box)
+            out = crop.resize(
+                (max(1, round(crop.width * scale)), max(1, round(crop.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+            picture = ImageTk.PhotoImage(out)
+            state["photo"] = picture
+            canvas.delete("picture")
+            canvas.create_image(cw / 2, ch / 2, image=picture, tags="picture")
+
+        def schedule(_event=None) -> None:
             if state["after"]:
                 try:
-                    window.after_cancel(state["after"])
+                    canvas.after_cancel(state["after"])
                 except Exception:
                     pass
-            state["after"] = window.after(120, render)
+            state["after"] = canvas.after(60, render)
 
-        holder.bind("<Configure>", resize)
+        def zoom_by(factor: float) -> None:
+            state["zoom"] = min(ZOOM_MAX, max(ZOOM_MIN, state["zoom"] * factor))
+            schedule()
+
+        def zoom_reset() -> None:
+            state["zoom"], state["cx"], state["cy"] = 1.0, image_w / 2, image_h / 2
+            schedule()
+
+        def drag_start(event) -> None:
+            state["drag"] = (event.x, event.y)
+
+        def drag_move(event) -> None:
+            if state["drag"] is None or state["zoom"] <= ZOOM_MIN:
+                return
+            last_x, last_y = state["drag"]
+            fit = min(max(canvas.winfo_width(), 200) / image_w, max(canvas.winfo_height(), 160) / image_h)
+            scale = fit * state["zoom"]
+            state["cx"] -= (event.x - last_x) / scale
+            state["cy"] -= (event.y - last_y) / scale
+            state["drag"] = (event.x, event.y)
+            schedule()
+
+        def wheel(event) -> str:
+            step = 1.25 if event.delta > 0 else 0.8
+            zoom_by(step)
+            return "break"
+
+        canvas.bind("<Configure>", schedule)
+        canvas.bind("<ButtonPress-1>", drag_start)
+        canvas.bind("<B1-Motion>", drag_move)
+        canvas.bind("<MouseWheel>", wheel)
+        canvas.bind("<Double-Button-1>", lambda _e: zoom_reset())
+        window.bind("<plus>", lambda _e: zoom_by(1.25))
+        window.bind("<equal>", lambda _e: zoom_by(1.25))
+        window.bind("<KP_Add>", lambda _e: zoom_by(1.25))
+        window.bind("<minus>", lambda _e: zoom_by(0.8))
+        window.bind("<KP_Subtract>", lambda _e: zoom_by(0.8))
+        window.bind("<0>", lambda _e: zoom_reset())
+        window.bind("<KP_0>", lambda _e: zoom_reset())
+        canvas.focus_set()
         window.after(20, render)
 
     def _open_video(self, path: str, window: tk.Toplevel) -> None:
@@ -3062,7 +3417,8 @@ class DrishtiXApp(tk.Tk):
         state = {"paused": False, "closed": False}
 
         def frame():
-            if state["closed"] or not window.winfo_exists():
+            if state["closed"] or not window.winfo_exists() or not screen.winfo_exists():
+                capture.release()
                 return
             if not state["paused"]:
                 ok, image = capture.read()
@@ -3181,6 +3537,11 @@ class DrishtiXApp(tk.Tk):
         if self._task_active:
             messagebox.showinfo("Please wait", "Another library task is already running.")
             return
+        if not recognition_module.face_recognition_allowed():
+            messagebox.showinfo(
+                "Face recognition unavailable", recognition_module.FACE_UNAVAILABLE_MESSAGE
+            )
+            return
         if not messagebox.askyesno(
             "Rebuild face index",
             "Rebuild the local face index for every indexed photo?\n\n"
@@ -3294,6 +3655,12 @@ class DrishtiXApp(tk.Tk):
             ):
                 return
             self._cancel_requested = True
+            # The scanner checks for cancellation between photos, so it stops
+            # quickly. Wait briefly so the last database write completes before
+            # the process exits instead of abandoning the thread mid-transaction.
+            worker = getattr(self, "_task_thread", None)
+            if worker is not None and worker.is_alive():
+                worker.join(timeout=10)
         try:
             self.thumbnail_service.shutdown()
         except Exception:

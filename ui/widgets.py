@@ -751,6 +751,9 @@ class PhotoGrid(tk.Frame):
             if self.selectable:
                 self._toggle(tile_data)
             elif self.on_open:
+                publish = getattr(self.app, "set_viewer_sequence", None)
+                if publish is not None:
+                    publish(self.photos)
                 self.on_open(tile_data["photo"])
 
         bind_tree(tile, "<Enter>", enter)
@@ -823,14 +826,17 @@ class PhotoGrid(tk.Frame):
         pad = self.GAP // 2
         for group in self._groups:
             holder = group["holder"]
+            # Tiles have a fixed width, so columns do not stretch. Rows then start at the
+            # left edge, and a short row (two photos in a group) lines up with a full one.
             for index in range(max(column, 20)):
-                holder.grid_columnconfigure(index, weight=1 if index < column else 0)
+                holder.grid_columnconfigure(index, weight=0)
             for index, tile_data in enumerate(group["tiles"]):
                 tile_data["frame"].grid(
                     row=index // column,
                     column=index % column,
                     padx=pad,
                     pady=pad,
+                    sticky="nw",
                 )
 
     def _poll(self) -> None:

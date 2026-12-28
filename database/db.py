@@ -8,19 +8,65 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from app_paths import BACKUPS_DIR, DATABASE_PATH, ensure_user_data
+from app_paths import (
+    BACKUPS_DIR,
+    DATABASE_PATH,
+    ensure_user_data,
+)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 6
 logger = logging.getLogger(__name__)
 
 # Keep DB_PATH as a module-level variable so isolated tests can override it.
 ensure_user_data()
 DB_PATH: Path = DATABASE_PATH
+
+
+# While a batch is open on this thread (see begin_batch), every connect() call shares
+# one connection. Each call runs inside a SAVEPOINT so a failing call is rolled back
+# alone. Because no outer transaction is open, SQLite commits each call when its
+# savepoint is released. The batch therefore shares a connection, but it does not
+# group several writes into one atomic transaction.
+_batch = threading.local()
+
+
+def _open_connection() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_PATH), timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 8000")
+    return conn
+
+
+def begin_batch() -> None:
+    """Share one connection on this thread until end_batch(). Used by the scanner."""
+    if getattr(_batch, "con", None) is None:
+        _batch.con = _open_connection()
+
+
+def commit_batch() -> None:
+    """Commit the work done so far in the open batch, keeping the batch open."""
+    conn = getattr(_batch, "con", None)
+    if conn is not None:
+        conn.commit()
+
+
+def end_batch() -> None:
+    """Commit and close the batch opened on this thread. Safe to call twice."""
+    conn = getattr(_batch, "con", None)
+    if conn is None:
+        return
+    _batch.con = None
+    try:
+        conn.commit()
+    finally:
+        conn.close()
 
 
 @contextmanager
@@ -32,10 +78,18 @@ def connect() -> Iterator[sqlite3.Connection]:
     exit; otherwise a long-running UI session leaks handles and locks the WAL
     files on Windows.
     """
-    conn = sqlite3.connect(str(DB_PATH), timeout=15)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 8000")
+    shared = getattr(_batch, "con", None)
+    if shared is not None:
+        shared.execute("SAVEPOINT helper_call")
+        try:
+            yield shared
+        except Exception:
+            shared.execute("ROLLBACK TO helper_call")
+            shared.execute("RELEASE helper_call")
+            raise
+        shared.execute("RELEASE helper_call")
+        return
+    conn = _open_connection()
     try:
         yield conn
         conn.commit()
@@ -61,6 +115,12 @@ def _backup_database() -> Path | None:
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     destination = BACKUPS_DIR / f"drishtix-{stamp}.db"
+    # Two backups in the same second must not share a name: a second backup would
+    # overwrite the first, and the cleanup below would then delete it.
+    counter = 1
+    while destination.exists():
+        destination = BACKUPS_DIR / f"drishtix-{stamp}-{counter}.db"
+        counter += 1
     try:
         source = sqlite3.connect(str(path), timeout=15)
         target = sqlite3.connect(str(destination))
@@ -105,8 +165,14 @@ def init_db() -> None:
             raise
     if existing and version < SCHEMA_VERSION:
         backup = _backup_database()
-        if backup:
-            logger.info("Database backup written to %s", backup)
+        if backup is None:
+            # Never migrate without a restore point. The library is left unchanged.
+            raise RuntimeError(
+                "DrishtiX could not create a backup of your library before upgrading it, "
+                "so the upgrade was stopped and nothing was changed. Check that "
+                f"{BACKUPS_DIR} is writable and free space is available, then start again."
+            )
+        logger.info("Database backup written to %s", backup)
 
     with connect() as con:
         try:
@@ -169,6 +235,12 @@ def init_db() -> None:
                 added_at TEXT NOT NULL,
                 PRIMARY KEY(album_id, photo_id)
             );
+            CREATE TABLE IF NOT EXISTS photo_tags(
+                photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+                tag TEXT NOT NULL,
+                score REAL NOT NULL,
+                PRIMARY KEY(photo_id, tag)
+            );
             """
         )
         cols = {row[1] for row in con.execute("PRAGMA table_info(photos)").fetchall()}
@@ -181,6 +253,13 @@ def init_db() -> None:
             "media_type": "TEXT NOT NULL DEFAULT 'image'",
             "duration": "REAL",
             "thumbnail_path": "TEXT",
+            "dhash": "TEXT",
+            "blur_variance": "REAL",
+            "mean_luma": "REAL",
+            "quality_flags": "TEXT",
+            "scene_hint": "TEXT",
+            "analysed_at": "TEXT",
+            "scene_model": "TEXT",
         }
         for name, declaration in migrations.items():
             if name not in cols:
@@ -195,6 +274,8 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_photos_media ON photos(media_type);
             CREATE INDEX IF NOT EXISTS idx_photos_scanned ON photos(scanned_at);
             CREATE INDEX IF NOT EXISTS idx_photos_deleted ON photos(deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_photos_dhash ON photos(dhash);
+            CREATE INDEX IF NOT EXISTS idx_photo_tags_tag ON photo_tags(tag);
             """
         )
         # Full-text search virtual table for fast Smart Search queries.
@@ -221,12 +302,14 @@ def init_db() -> None:
             """
         )
         con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        # Backfill FTS for photos indexed before this migration.
+    # Schema 4 fixed FTS population. Databases older than that (including every
+    # 1.1.0 library) get one rebuild so Smart Search covers photos indexed earlier.
+    if version < SCHEMA_VERSION:
         try:
             populate_fts_for_existing()
         except sqlite3.DatabaseError:
-            logger.warning("FTS backfill skipped", exc_info=True)
-        logger.info("DrishtiX database ready at %s", DB_PATH)
+            logger.warning("FTS rebuild skipped", exc_info=True)
+    logger.info("DrishtiX database ready at %s", DB_PATH)
 
 
 def database_info(check_integrity: bool = False) -> dict[str, Any]:
@@ -251,6 +334,43 @@ def database_info(check_integrity: bool = False) -> dict[str, Any]:
         except sqlite3.DatabaseError as exc:
             info["integrity"] = f"error: {exc}"
     return info
+
+
+def set_scene_tags(photo_id: int, model_id: str, tags: dict[str, float]) -> None:
+    """Replace a photo's scene tags and record which model produced them.
+
+    A photo with no confident tag gets no rows, but ``scene_model`` is still set,
+    so later scans do not classify it again.
+    """
+    with connect() as con:
+        con.execute("DELETE FROM photo_tags WHERE photo_id=?", (int(photo_id),))
+        con.executemany(
+            "INSERT INTO photo_tags(photo_id, tag, score) VALUES(?,?,?)",
+            [(int(photo_id), str(tag), float(score)) for tag, score in tags.items()],
+        )
+        con.execute("UPDATE photos SET scene_model=? WHERE id=?", (model_id, int(photo_id)))
+
+
+def scene_tags(photo_id: int) -> dict[str, float]:
+    with connect() as con:
+        rows = con.execute(
+            "SELECT tag, score FROM photo_tags WHERE photo_id=? ORDER BY score DESC", (int(photo_id),)
+        ).fetchall()
+        return {row[0]: float(row[1]) for row in rows}
+
+
+def tag_counts() -> list[tuple[str, int]]:
+    """How many live (not trashed) photos carry each smart tag."""
+    with connect() as con:
+        rows = con.execute(
+            """
+            SELECT pt.tag, COUNT(*) FROM photo_tags pt
+            JOIN photos p ON p.id = pt.photo_id
+            WHERE p.deleted_at IS NULL
+            GROUP BY pt.tag ORDER BY COUNT(*) DESC, pt.tag
+            """
+        ).fetchall()
+        return [(row[0], int(row[1])) for row in rows]
 
 
 def set_photo_category(photo_id: int, category: str) -> None:
@@ -816,51 +936,17 @@ def confirm_all_pending_candidates() -> tuple[int, int]:
     return len(confirm_ids), assigned
 
 
-def purge_stale_thumbnails() -> int:
-    """Remove thumbnail cache files that no longer belong to any indexed photo.
-
-    Returns the number of files removed.
-    """
-    THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
-    VIDEO_THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
-
-    with connect() as con:
-        valid = {
-            row["thumbnail_path"]
-            for row in con.execute(
-                "SELECT thumbnail_path FROM photos WHERE thumbnail_path IS NOT NULL"
-            ).fetchall()
-            if row["thumbnail_path"]
-        }
-
-    removed = 0
-    for folder in (THUMBNAILS_DIR, VIDEO_THUMBNAILS_DIR):
-        for item in folder.iterdir():
-            if item.is_file() and str(item) not in valid:
-                try:
-                    item.unlink()
-                    removed += 1
-                except OSError:
-                    logger.warning("Could not remove stale thumbnail %s", item, exc_info=True)
-    return removed
-
-
 def populate_fts_for_existing() -> None:
-    """Backfill the FTS5 table for photos already indexed before FTS was added."""
+    """Rebuild the FTS5 index from the photos table.
+
+    The table is an external-content FTS5 table, so ``SELECT COUNT(*)`` reads the
+    photos table rather than the index and cannot tell whether the index is
+    populated. The FTS5 ``rebuild`` command is therefore used unconditionally; it
+    is run once per schema upgrade (see ``init_db``).
+    """
     with connect() as con:
-        existing = con.execute(
-            "SELECT COUNT(*) FROM photos_fts"
-        ).fetchone()[0]
-        if existing > 0:
-            return
-        con.executescript(
-            """
-            INSERT INTO photos_fts(rowid, path, category, date_taken, media_type)
-            SELECT id, path, COALESCE(category,'Unclassified'), date_taken, COALESCE(media_type,'image')
-            FROM photos;
-            """
-        )
-        logger.info("FTS5 table populated for existing photos")
+        con.execute("INSERT INTO photos_fts(photos_fts) VALUES('rebuild')")
+        logger.info("FTS5 search index rebuilt from the photo library")
 
 
 def history(limit: int = 100) -> list[dict[str, Any]]:
@@ -895,10 +981,11 @@ def all_photos(
             clauses.append("is_archived=0")
     if search:
         clauses.append(
-            "(path LIKE ? OR category LIKE ? OR COALESCE(date_taken,scanned_at) LIKE ?)"
+            "(path LIKE ? OR category LIKE ? OR COALESCE(date_taken,scanned_at) LIKE ? "
+            "OR id IN (SELECT photo_id FROM photo_tags WHERE tag LIKE ?))"
         )
         pattern = f"%{search}%"
-        params.extend([pattern, pattern, pattern])
+        params.extend([pattern, pattern, pattern, pattern])
     if category != "All":
         clauses.append("COALESCE(category,'Unclassified')=?")
         params.append(category)
@@ -1200,3 +1287,98 @@ def smart_search(query: str) -> list[dict[str, Any]]:
             if matched:
                 output.append(item)
         return output
+
+
+# --------------------------------------------------------------- analysis (v5)
+
+def photos_needing_analysis(limit: int | None = None) -> list[dict[str, Any]]:
+    """Indexed media that has not been analysed yet (images only; videos are skipped)."""
+    sql = (
+        "SELECT id, path, media_type, width, height FROM photos "
+        "WHERE analysed_at IS NULL AND COALESCE(media_type,'image')='image' "
+        "ORDER BY id"
+    )
+    params: tuple = ()
+    if limit:
+        sql += " LIMIT ?"
+        params = (int(limit),)
+    with connect() as con:
+        return [dict(row) for row in con.execute(sql, params).fetchall()]
+
+
+def save_analysis(photo_id: int, values: dict[str, Any]) -> None:
+    """Store measurements. ``scene_hint`` also updates the library category when it is safe."""
+    with connect() as con:
+        con.execute(
+            """
+            UPDATE photos SET dhash=?, blur_variance=?, mean_luma=?, quality_flags=?,
+                   scene_hint=?, analysed_at=?
+            WHERE id=?
+            """,
+            (
+                values.get("dhash"),
+                values.get("blur_variance"),
+                values.get("mean_luma"),
+                ",".join(values.get("flags", [])),
+                values.get("scene_hint"),
+                datetime.now().isoformat(timespec="seconds"),
+                photo_id,
+            ),
+        )
+        if values.get("scene_hint") in ("Screenshot", "Document"):
+            con.execute(
+                "UPDATE photos SET category=? WHERE id=? AND category IN "
+                "('Unclassified','No-face image','Screenshot')",
+                (values["scene_hint"], photo_id),
+            )
+
+
+def analysis_hashes() -> dict[int, str]:
+    """Difference hashes for visible images, keyed by photo id."""
+    with connect() as con:
+        return {
+            int(row["id"]): row["dhash"]
+            for row in con.execute(
+                "SELECT id, dhash FROM photos WHERE dhash IS NOT NULL "
+                "AND deleted_at IS NULL AND is_archived=0"
+            ).fetchall()
+        }
+
+
+def photos_with_flag(flag: str) -> list[dict[str, Any]]:
+    """Visible photos carrying one quality flag (suggestions for review, never deletion)."""
+    with connect() as con:
+        return [
+            dict(row)
+            for row in con.execute(
+                "SELECT * FROM photos WHERE deleted_at IS NULL AND is_archived=0 "
+                "AND (',' || COALESCE(quality_flags,'') || ',') LIKE ? ORDER BY date_taken DESC, id DESC",
+                (f"%,{flag},%",),
+            ).fetchall()
+        ]
+
+
+def photos_by_ids_ordered(ids: Iterable[int]) -> list[dict[str, Any]]:
+    ids = [int(i) for i in ids]
+    if not ids:
+        return []
+    placeholders = ",".join("?" for _ in ids)
+    with connect() as con:
+        rows = {
+            int(row["id"]): dict(row)
+            for row in con.execute(f"SELECT * FROM photos WHERE id IN ({placeholders})", ids).fetchall()
+        }
+    return [rows[i] for i in ids if i in rows]
+
+
+def photos_with_scene(scene_name: str) -> list[dict[str, Any]]:
+    """Visible photos with a scene hint (for example 'Screenshot' or 'Document')."""
+    with connect() as con:
+        return [
+            dict(row)
+            for row in con.execute(
+                "SELECT * FROM photos WHERE deleted_at IS NULL AND is_archived=0 "
+                "AND scene_hint=? ORDER BY date_taken DESC, id DESC LIMIT 2000",
+                (scene_name,),
+            ).fetchall()
+        ]

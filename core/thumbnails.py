@@ -10,12 +10,14 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import uuid
 from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageOps
 
 from app_paths import THUMBNAILS_DIR, ensure_user_data
+from core import image_limits
 
 logger = logging.getLogger(__name__)
 
@@ -38,10 +40,22 @@ def cache_path(photo: dict[str, Any], size: tuple[int, int] = DEFAULT_SIZE) -> P
 
 
 def _save_atomic(image: Image.Image, destination: Path, quality: int = 87) -> Path:
+    """Write a thumbnail through a temporary file that no other thread shares.
+
+    Two threads can request the same thumbnail (identical photos in two folders).
+    A shared temporary name made one thread's rename fail while the other was still
+    writing it, so each write now uses its own temporary name.
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_suffix(".tmp")
-    image.save(temporary, "JPEG", quality=quality, optimize=True)
-    os.replace(temporary, destination)
+    temporary = destination.with_name(f"{destination.stem}.{uuid.uuid4().hex}.tmp")
+    try:
+        image.save(temporary, "JPEG", quality=quality, optimize=True)
+        os.replace(temporary, destination)
+    except OSError:
+        # Another writer may have produced the same thumbnail first. Keep it if it exists.
+        temporary.unlink(missing_ok=True)
+        if not destination.exists():
+            raise
     return destination
 
 
@@ -50,6 +64,11 @@ def fit_image(image: Image.Image, size: tuple[int, int]) -> Image.Image:
     image = ImageOps.exif_transpose(image)
     if image.mode != "RGB":
         image = image.convert("RGB")
+    # Box-reduce by whole factors first: LANCZOS over a full 12 MP frame is far more
+    # expensive, and the final filter still produces the sharp thumbnail.
+    factor = min(image.width // (size[0] * 2), image.height // (size[1] * 2))
+    if factor > 1:
+        image = image.reduce(factor)
     return ImageOps.fit(image, size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.45))
 
 
@@ -114,9 +133,15 @@ def ensure_thumbnail(
         return None
     try:
         with Image.open(source) as opened:
+            if image_limits.too_large(*opened.size):
+                logger.warning("No thumbnail for %s: %dx%d is above the decode limit", source, *opened.size)
+                return None
             image = fit_image(opened, size)
         return _save_atomic(image, destination)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        if image_limits.is_truncated_error(exc):
+            logger.warning("No thumbnail for %s: the file is incomplete", source)
+            return None
         logger.warning("Could not generate thumbnail for %s", source, exc_info=True)
         return None
 

@@ -18,12 +18,12 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'TantraYantra'),
             StringStruct('FileDescription', 'DrishtiX - Your Photos. Your People. Your Memories.'),
-            StringStruct('FileVersion', '1.1.0.0'),
+            StringStruct('FileVersion', '1.2.0.0'),
             StringStruct('InternalName', 'DrishtiX'),
             StringStruct('LegalCopyright', 'Copyright (c) 2026 TantraYantra'),
             StringStruct('OriginalFilename', 'DrishtiX.exe'),
             StringStruct('ProductName', 'DrishtiX'),
-            StringStruct('ProductVersion', '1.1.0'),
+            StringStruct('ProductVersion', '1.2.0'),
           ]
         )
       ]
