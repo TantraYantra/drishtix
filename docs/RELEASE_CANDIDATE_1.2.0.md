@@ -36,14 +36,14 @@ The open items do not block the current branch, but several block a public relea
 
 ## Current candidate (supersedes the older records below)
 
-Built by `build_windows11.bat` run from `C:\`, from the clean commit `2c8c90e`.
+Built by `build_windows11.bat` run from `C:\`, from the clean commit `1e78846` (review fixes). It supersedes the `2c8c90e` build, whose installer hash below is no longer current.
 The build exited 0 and wrote `release/` artifacts plus a SHA-256 manifest.
 
 | Artifact | Bytes | SHA-256 |
 |---|---|---|
-| `DrishtiX-1.2.0-Setup.exe` | 89,252,913 | `C37F02096A8EBA3ACEEA99B3C45E994E51F8052BA8E04C56596E17778A8A32C8` |
-| `DrishtiX-1.2.0-windows11-x64.zip` | 137,388,004 | `C175CC2691F94C6319E8D6CC621B03284B052882556954FF8DE1493CCCA46F17` |
-| `DrishtiX-1.2.0-source.zip` | 1,624,393 | `2CB84DB1F3BACD66B6F792922A15E732AB5097DFC5751416529D9861B8E3A990` |
+| `DrishtiX-1.2.0-Setup.exe` | 89,433,953 | `9DCB55809C7F329339470E180370533B66E18008A291B00BDE1B296E53B642CB` |
+| `DrishtiX-1.2.0-windows11-x64.zip` | 137,599,400 | `0DEFF00AD97EFE5FEA3AF58D3431CCFA63D711A578938D23EBC979D2AB536855` |
+| `DrishtiX-1.2.0-source.zip` | 1,630,586 | `89C284E6C92B57733A2C0298A210D6A1EEFA4DF922FD57F699E82E289CE1C0FC` |
 
 The manifest is `release/DrishtiX-1.2.0-SHA256SUMS.txt`; its hashes were checked
 against the files. `release/` is not published. The published 1.1.0 files in
@@ -56,7 +56,7 @@ Commits since the face-recognition hold: `f16b3a5` (UI: header actions, recognit
 wording, closed gate), `003390a` (truncated and oversized images; format tests),
 `2c8c90e` (clean-machine procedure). The candidate is built from `2c8c90e`.
 
-## Official build from the clean commit (2c8c90e)
+## Official build from the clean commit (1e78846)
 
 | Stage | Result |
 |---|---|
@@ -71,7 +71,7 @@ wording, closed gate), `003390a` (truncated and oversized images; format tests),
 | Inno Setup 6.7.3 with `/DMyAppVersion=1.2.0` | completed |
 | SHA-256 manifest | written, hashes match |
 
-## Installed-exe tests on the final installer (scratch folders, not the real profile)
+## Installed-exe tests on the 1e78846 installer (scratch folders, not the real profile)
 
 | Test | Result |
 |---|---|
@@ -82,6 +82,8 @@ wording, closed gate), `003390a` (truncated and oversized images; format tests),
 | Fresh scan of 25 synthetic photos | exit 0; 25 seen, 0 errors, 0 tags, no face or scene model requests; frozen build; face and smart categories not allowed |
 | Developer switch `DRISHTIX_DEV_MODELS=1` on the installed exe | still not allowed; 0 face and 0 scene model requests; 25 seen |
 | Silent uninstall | exit 0; program folder removed; user data kept (database, backup) |
+| Legacy PeopleLens library with an unflushed `-wal` row (real schema-3 library from the v1.1.0 code, writer kept open) | exit 0; schema 3 → 6; 3 photos including the unflushed row; 1 labelled face kept; integrity ok; PeopleLens original kept; no WAL left in the new folder |
+| Earlier run of the same flow with a synthetic legacy table | the startup migration stopped with `no such column: file_hash`, after writing a backup. The fixture was missing real columns, so this was a test-data problem; the real-library test above is the valid one |
 
 Not verified here: a fresh Windows account or machine, SmartScreen behaviour on
 an unsigned installer, and display scaling at 125%, 150% or 200%.
