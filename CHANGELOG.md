@@ -39,6 +39,14 @@ semantic versioning.
 
 ### Changed
 
+- **Face recognition is off in the public release.** The RetinaFace and AdaFace
+  weights do not have clear commercial distribution rights from their sources, and
+  no replacement has verified rights either (see `docs/FACE_RECOGNITION_LICENSING.md`).
+  The public build no longer downloads or runs face models. The installer downloads
+  nothing. Your photos are still indexed. People, labels and face records already in
+  a library are kept, not deleted. Developer builds keep the face code behind
+  `DRISHTIX_DEV_MODELS=1`. The About dialog, README and NOTICE now say so.
+
 - Exact copies of a photo in another folder are now indexed, so they can be
   reviewed. Previously the second copy was counted as "duplicate skipped" and
   never shown. Rescanning unchanged files still skips them.
@@ -120,8 +128,10 @@ semantic versioning.
   deleted, so the original library remains intact as a backup.
 - The installer, executable, Start Menu entry, shortcuts, and download asset are
   now `DrishtiX` and `DrishtiX-Setup.exe`.
-- `NOTICE` now names the copyright holders and states the MIT licence for both
-  model weight sets, as the MIT licence requires.
+- `NOTICE` now names the copyright holders for the source code of both face
+  models. Earlier text called the model weights MIT-licensed; that was wrong. The
+  MIT licence covers the code, not the weights or their training data. See
+  `docs/FACE_RECOGNITION_LICENSING.md`.
 
 ### Fixed
 

@@ -22,6 +22,8 @@ if str(ROOT) not in sys.path:
 
 PROFILE = Path(tempfile.mkdtemp(prefix="drishtix-models-"))
 os.environ["LOCALAPPDATA"] = str(PROFILE)
+# These tests exercise the dev-only model path, which the public build keeps off.
+os.environ["DRISHTIX_DEV_MODELS"] = "1"
 
 from core import recognition  # noqa: E402
 

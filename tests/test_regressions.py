@@ -23,6 +23,8 @@ if str(ROOT) not in sys.path:
 
 TEMP_ROOT = Path(tempfile.mkdtemp(prefix="drishtix-regress-"))
 os.environ["LOCALAPPDATA"] = str(TEMP_ROOT)
+# extract_faces is replaced by fakes in these tests; the developer switch enables the face path.
+os.environ["DRISHTIX_DEV_MODELS"] = "1"
 
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402

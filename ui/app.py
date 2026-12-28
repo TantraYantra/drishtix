@@ -41,6 +41,7 @@ from core.matching import match_person_across_library
 from core.scanner import reindex_existing, scan_folder
 from core.thumbnails import crop_face
 from core import scene
+from core import recognition as recognition_module
 from database import db
 from ui.theme import Fonts, Theme, apply_ttk_styles, get_theme
 from ui.widgets import (
@@ -2269,9 +2270,8 @@ class DrishtiXApp(tk.Tk):
                 self.fonts,
                 "\uE77B",
                 "No unassigned faces found.",
-                "This is expected if no faces have been detected yet. Face detection runs locally "
-                "and the model downloads once on first use. If your library already has photos, "
-                "you can rebuild the face index now.",
+                "Face recognition is not in this release, so no faces are detected in new photos. "
+                "Existing people and labels are kept.",
                 "Rebuild face index",
                 self._start_reindex,
                 "Scan a folder",
@@ -2695,6 +2695,14 @@ class DrishtiXApp(tk.Tk):
             recognition_inner, text="RECOGNITION", bg=self.theme.panel, fg=self.theme.accent,
             font=self.fonts.text(7, "bold"), anchor="w"
         ).pack(anchor="w", pady=(0, 8))
+        if not recognition_module.face_recognition_allowed():
+            tk.Label(
+                recognition_inner,
+                text="Face recognition is not available in this release. The settings below "
+                     "apply if it is enabled later; existing people and labels are kept.",
+                bg=self.theme.panel, fg=self.theme.amber, font=self.fonts.text(9),
+                anchor="w", justify="left", wraplength=760,
+            ).pack(anchor="w", pady=(0, 8))
         auto = tk.BooleanVar(value=bool(cfg.get("auto_assign", False)))
         tk.Checkbutton(
             recognition_inner,
@@ -3016,8 +3024,9 @@ class DrishtiXApp(tk.Tk):
             (
                 "Built local-first",
                 "Your original photos and videos stay in their existing folders. DrishtiX stores a "
-                "local library index, albums, thumbnails and face-recognition data on this computer. "
-                "AI inference runs locally after its models have been downloaded.",
+                "local library index, albums, thumbnails and any face data already on this computer. "
+                "In this release, face recognition is off: DrishtiX does not download or run face "
+                "models, and it does not add faces to new photos.",
             ),
             (
                 "Search scope",
@@ -3029,11 +3038,11 @@ class DrishtiXApp(tk.Tk):
                 f"{USER_DATA_DIR}\nDatabase: {db.DB_PATH}\nLog: {LOG_PATH}",
             ),
             (
-                "AI models and licenses",
-                "RetinaFace (MobileNetV2) face detection, MIT, \u00a9 2024 Yakhyokhuja "
-                "Valikhujaev. AdaFace IR-18 face recognition, MIT, \u00a9 2022 Minchul "
-                "Kim. Both are distributed by the UniFace project. The full third-party "
-                "notices ship with the application as NOTICE.",
+                "Licenses",
+                "DrishtiX's source code is MIT-licensed. Face models are not included in this "
+                "release, because the terms of their training data and weights do not clearly "
+                "allow commercial distribution. Their MIT licence covers only the code that "
+                "loads them. The full third-party notices ship with the application as NOTICE.",
             ),
         ]
         for title, body in sections:
@@ -3517,6 +3526,11 @@ class DrishtiXApp(tk.Tk):
     def _start_reindex(self) -> None:
         if self._task_active:
             messagebox.showinfo("Please wait", "Another library task is already running.")
+            return
+        if not recognition_module.face_recognition_allowed():
+            messagebox.showinfo(
+                "Face recognition unavailable", recognition_module.FACE_UNAVAILABLE_MESSAGE
+            )
             return
         if not messagebox.askyesno(
             "Rebuild face index",

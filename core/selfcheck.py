@@ -3,8 +3,9 @@
 It opens no window and changes nothing in the real user profile. With
 ``--scan <folder>`` it runs one scan into a throwaway profile (``--profile``)
 and reports what the public build did: whether smart-category tags were
-written, and whether the scene model was requested. Face recognition is
-stubbed for this check, so face models are not downloaded here.
+written, whether the scene model or a face model was requested. Model downloads
+are refused in this check, and every request is recorded, so a broken gate shows
+up as a non-empty request list.
 
 Output is one JSON object on stdout.
 """
@@ -23,14 +24,21 @@ def _run_scan(folder: Path) -> dict:
     from core import scanner, scene
     from database import db
 
-    seen_model_requests: list[str] = []
+    from core import recognition
 
-    def refuse_download(*args, **kwargs):
+    seen_model_requests: list[str] = []
+    seen_face_requests: list[str] = []
+
+    def refuse_scene(*args, **kwargs):
         seen_model_requests.append("scene model download requested")
         raise RuntimeError("download blocked by self-check")
 
-    with mock.patch.object(scanner, "extract_faces", lambda image: []), \
-            mock.patch.object(scene, "ensure_model", refuse_download):
+    def refuse_face(*args, **kwargs):
+        seen_face_requests.append("face model download requested")
+        raise RuntimeError("download blocked by self-check")
+
+    with mock.patch.object(scene, "ensure_model", refuse_scene), \
+            mock.patch.object(recognition, "ensure_local_models", refuse_face):
         result = scanner.scan_folder(folder, lambda *a: None, lambda: False)
 
     tags = db.tag_counts()
@@ -47,6 +55,7 @@ def _run_scan(folder: Path) -> dict:
         "tags_written": sum(count for _, count in tags),
         "photos_marked_with_scene_model": scene_marked,
         "scene_model_requests": seen_model_requests,
+        "face_model_requests": seen_face_requests,
     }
 
 
@@ -73,6 +82,10 @@ def main(argv: list[str] | None = None) -> int:
     report["version"] = APP_VERSION
     report["frozen"] = bool(IS_FROZEN)
     report["user_data_dir"] = str(get_user_data_dir())
+    from core import recognition as _recognition
+
+    report["face_recognition_release_approved"] = bool(_recognition.FACE_RELEASE_APPROVED)
+    report["face_recognition_allowed_with_default_settings"] = _recognition.face_recognition_allowed()
     report["scene_model_release_approved"] = bool(scene.MODEL_RELEASE_APPROVED)
     report["dev_models_env"] = os.environ.get("DRISHTIX_DEV_MODELS", "")
     report["smart_categories_allowed_with_default_settings"] = scene.tagging_allowed({"smart_categories": True})

@@ -18,6 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import os  # noqa: E402
+
+# These tests replace extract_faces with fakes, so no model is loaded. The developer
+# switch only turns on the face path, which the public build keeps off.
+os.environ["DRISHTIX_DEV_MODELS"] = "1"
+
 import numpy as np  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 

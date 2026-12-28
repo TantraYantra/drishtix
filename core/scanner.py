@@ -25,6 +25,7 @@ from app_paths import (
     ensure_user_data,
     load_settings,
 )
+from core import recognition
 from core.recognition import extract_faces
 from core import scene
 from core.scene import MODEL_ID as SCENE_MODEL_ID, SceneTagger
@@ -221,6 +222,7 @@ def scan_folder(
     status = "completed"
     ai_warning: str | None = None
     ai_tried = False
+    face_ai = recognition.face_recognition_allowed()
     paths = list(iter_images(folder))
     total = max(1, len(paths))
     logger.info("Scanning %s (%d candidate media files)", folder, len(paths))
@@ -306,13 +308,16 @@ def scan_folder(
                 else:
                     db.set_photo_category(photo_id, classify_photo(path, width, height, 0))
                     found_faces = []
-                    # Attempt face detection on every file. A transient model
-                    # failure on one photo must never disable AI for the rest.
+                    # Attempt face detection on every file when it is enabled. A transient
+                    # model failure on one photo must never disable AI for the rest.
+                    # When face recognition is off in this build, nothing is detected and no
+                    # model is touched; the photo is still indexed.
                     try:
-                        if should_cancel():
-                            raise ScanCancelled()
-                        found_faces = extract_faces(image_bgr)
-                        ai_tried = True
+                        if face_ai:
+                            if should_cancel():
+                                raise ScanCancelled()
+                            found_faces = extract_faces(image_bgr)
+                            ai_tried = True
                     except RuntimeError as exc:
                         ai_tried = True
                         ai_warning = (
@@ -439,6 +444,18 @@ def reindex_existing(
     that photo has succeeded. If the AI models fail, the run stops before any
     deletion, so confirmed people are never removed by a failed rebuild.
     """
+    if not recognition.face_recognition_allowed():
+        # Nothing is re-detected and nothing is deleted: existing people and labels stay.
+        return {
+            "seen": 0,
+            "faces": 0,
+            "skipped": 0,
+            "errors": 0,
+            "status": "unavailable",
+            "total": 0,
+            "ai_warning": recognition.FACE_UNAVAILABLE_MESSAGE,
+            "ai_attempted": False,
+        }
     paths = db.all_photos(include_archived=True, include_deleted=True)
     total = max(1, len(paths))
     done = faces = errors = 0

@@ -4,10 +4,11 @@
 
 [**Download for Windows**](https://github.com/TantraYantra/drishtix/releases/latest/download/DrishtiX-Setup.exe) · [Website](https://tantrayantra.github.io/tantrayantra-website/) · [Releases](https://github.com/TantraYantra/drishtix/releases) · [MIT licensed](LICENSE)
 
-DrishtiX is a local-first Windows desktop photo library with on-device face
-detection and recognition. It indexes photos and videos already on your PC,
-builds a searchable library, and helps you group faces into named people.
-Original media stays in its existing folders and is never uploaded.
+DrishtiX is a local-first Windows desktop photo library. It indexes photos and
+videos already on your PC, builds a searchable library, and keeps any people you
+have already named. **Face recognition is not in this release** (see
+[Face recognition](#face-recognition-not-in-this-release)). Original media stays in
+its existing folders and is never uploaded.
 
 A product by **TantraYantra**.
 
@@ -20,17 +21,17 @@ A product by **TantraYantra**.
 3. When setup finishes, DrishtiX opens from the Start Menu or the Desktop
    shortcut.
 
-One file installs everything. Setup also downloads the two AI models (about
-104 MB) and verifies their checksums, so the first face scan works immediately.
+One file installs everything. Setup downloads nothing: this release does not
+include face models (see [Face recognition](#face-recognition-not-in-this-release)).
 Photos are indexed from folders you already have; nothing is uploaded.
 
 > Windows SmartScreen may warn because the 1.2.0 installer is not code-signed
 > yet. Choose **More info → Run anyway** to continue. Every release also ships
 > `SHA256SUMS.txt` for verification.
 
-Requirements: Windows 11 x64 (Windows 10 22H2 may work but is not supported),
-about 450 MB of disk space, and an internet connection for the one-time model
-download.
+Requirements: Windows 11 x64 (Windows 10 22H2 may work but is not supported)
+and about 450 MB of disk space. An internet connection is needed only for the
+optional **Check for updates**.
 
 ---
 
@@ -59,17 +60,13 @@ download.
   appearance. **Nothing on this page is deleted, moved or changed.** Run
   *Analyse library* once after scanning; it runs on this PC and loads no model.
 
-### People and recognition
-- UniFace **RetinaFace** detection and **AdaFace IR-18** recognition on CPU
-  through ONNX Runtime.
-- Named people, per-person galleries, unassigned faces, and Match Review.
-- Instant cross-photo matching: naming one face compares the face vectors that
-  were already stored during the scan, so the rest of the library is checked in
-  milliseconds without re-reading a single photo.
-- Match Review can confirm one suggestion at a time or all remaining
-  suggestions in a single step.
-- Optional automatic assignment, disabled by default. Only strong, clearly
-  separated matches are auto-assigned.
+### People (face recognition not in this release)
+- Face recognition is **not in this release**. The public build does not detect
+  faces in new photos, and does not download, load or run any face model.
+- People, confirmed labels and face records already in an existing library are
+  kept. Nothing is deleted.
+- Developer builds only: with `DRISHTIX_DEV_MODELS=1`, the code can run its
+  face pipeline for local testing. See [Face recognition](#face-recognition-not-in-this-release).
 - Adjustable review and auto-assignment thresholds in Settings.
 - AI reindex command for libraries created by older builds, or for photos that
   were indexed before the AI models were available.
@@ -94,10 +91,8 @@ download.
   but is not supported for 1.2.0.
 - **Python 3.11.x 64-bit** is required for source runs and release builds.
   The release was built and tested with **Python 3.11.9**.
-- The installer downloads the RetinaFace and AdaFace model weights (about
-  104 MB combined) and verifies their SHA-256 checksums. After the models are
-  cached, inference runs offline. If the download is skipped or fails, the app
-  retries on first face-recognition use.
+- The installer downloads nothing. No face model is included or downloaded in
+  this release.
 - CPU inference is used. No NVIDIA GPU or CUDA installation is required.
 - No console window is shown in the packaged application.
 
@@ -118,7 +113,7 @@ python main.py
 Alternatively, run `run_windows.bat`, which creates `.venv` with `py -3.11` when
 needed, installs the runtime requirements, and starts the app.
 
-The first AI initialization downloads the models into:
+Developer builds only (`DRISHTIX_DEV_MODELS=1`) store any downloaded model files in:
 
 ```text
 %LOCALAPPDATA%\TantraYantra\DrishtiX\models
@@ -258,16 +253,14 @@ drishtix.log       rotating diagnostic log
 - Nothing is uploaded to TantraYantra as part of normal library, recognition, or
   search workflows.
 - DrishtiX contacts only these hosts:
-  1. **github.com**: the AI model files (two face models and the smart-category
-     classifier), downloaded during installation or on first use only when a file
-     is missing. Each file is checked
-     against a pinned SHA-256 and nothing else is downloaded. If the download
-     fails, the app shows an error and contacts no other host.
+  1. **github.com**: nothing in the public release. Developer builds
+     (`DRISHTIX_DEV_MODELS=1`) fetch pinned model files only when one is missing,
+     check each against its pinned SHA-256, and contact no other host for them.
   2. **api.github.com**: an update check, only when you choose **Check for
      updates**. It sends the application version and nothing about your library.
   3. Links you click (the website, the GitHub repository) open in your browser.
-- The model files are not fetched from any other host. Earlier builds could fall
-  back to a Hugging Face mirror through UniFace; DrishtiX no longer does this.
+- The public release fetches no model files from any host. Earlier builds could
+  fall back to a Hugging Face mirror through UniFace; DrishtiX no longer does this.
 - A database migration creates a backup before changing the schema.
 - Legacy project-local `data\drishtix.db`, `data\settings.json`, and video
   thumbnails are copied into the new location only when the destination file
@@ -288,15 +281,15 @@ To move or back up a library, close DrishtiX and copy the entire
    your user-data folder.
 4. Start DrishtiX. Schema changes are applied automatically with a safety
    backup.
-5. If the library predates the current AdaFace embedding format, open
-   **Settings → Rebuild AI face index** and review the results.
+5. Face recognition is not in this release, so **Rebuild AI face index** is
+   unavailable. Existing labels are kept.
 
 Confirmed person links are preserved where old and new face boxes overlap
 sufficiently. Uncertain mappings remain unassigned for review.
 
-If the recognition models fail during a rebuild, the rebuild stops before it
-changes any photo's faces, so existing labels are kept. Videos are catalogued
-and searchable but are not face-indexed, in the same way as during a scan.
+When face recognition is off, nothing is detected or deleted, so existing labels
+are kept. Videos are catalogued and searchable but are not face-indexed, in the
+same way as during a scan.
 
 On the first start of a build that uses schema version 4 or later, the Smart
 Search index is rebuilt once so that photos indexed by earlier versions are
@@ -340,24 +333,20 @@ searchable. A backup is written first, as for every schema change.
 
 ---
 
-## AI models and licensing
+## Face recognition (not in this release)
 
-- Detection: **RetinaFace** (face boxes and five-point alignment landmarks).
-- Recognition: **AdaFace IR-18**, producing 512-dimensional embeddings.
-- Smart categories: **MobileNetV2** (ONNX Model Zoo, Apache-2.0, trained on
-  ImageNet). It is **not distributed or run in the public release** because the
-  ImageNet training-data terms (non-commercial research) are unresolved. See NOTICE.
-- Runtime: **ONNX Runtime CPU** through **UniFace 4.2.1**.
+Face recognition is **off** in the public release. Its models are not
+included, downloaded, loaded or run. The reason is licensing: the sources
+reviewed do not clearly allow commercial distribution of the weights of
+RetinaFace (detection) or AdaFace IR-18 (recognition). The MIT licence on the
+UniFace and upstream code does not cover the weights or their training data.
+Details, sources and the replacement check are in
+[docs/FACE_RECOGNITION_LICENSING.md](docs/FACE_RECOGNITION_LICENSING.md).
 
-UniFace source code is MIT-licensed. Its model-credit page lists AdaFace code
-and weights as MIT and RetinaFace weights as following their upstream source.
-Model training datasets can carry separate terms, and the UniFace maintainers
-recommend independent diligence for commercial deployment. This notice is not
-legal clearance for every jurisdiction or business use.
-
-Model weights are downloaded on first use and are not bundled in the source
-archive or release ZIP. Review upstream model terms before commercial
-distribution.
+- Smart categories (MobileNetV2, ImageNet) are also not in the public release. See NOTICE.
+- Runtime for developer builds: **ONNX Runtime CPU** through **UniFace 4.2.1**.
+- Developer builds only (`DRISHTIX_DEV_MODELS=1`) may fetch the pinned model files
+  for local testing. Do not redistribute those files.
 
 ---
 
@@ -394,9 +383,9 @@ VERSION                 application version (1.2.0)
 `%LOCALAPPDATA%\TantraYantra\DrishtiX\drishtix.log` for the traceback. A
 startup error dialog also points to this file.
 
-**Model download fails.** Check internet access, then retry face recognition.
-The cache is under `%LOCALAPPDATA%\TantraYantra\DrishtiX\models`. Delete the
-cache only if you want to force a fresh download.
+**Model download fails (developer builds only).** Check internet access, then
+retry. The cache is under `%LOCALAPPDATA%\TantraYantra\DrishtiX\models`. Delete
+the cache only if you want to force a fresh download.
 
 **A video will not play.** The codec may not be supported by the bundled OpenCV
 build. The file can still be indexed and shown with a first-frame thumbnail.
@@ -408,7 +397,7 @@ diagnosing; it contains library metadata and person links.
 **Build reports a missing `scipy.special._cdflib` hidden import.** PyInstaller
 can emit this warning while collecting UniFace dependencies. The packaged
 application has been smoke-tested with this warning present. Confirm the app
-launches and face recognition works before publishing.
+launches before publishing.
 
 ---
 
@@ -418,9 +407,9 @@ The source code is released under the [MIT License](LICENSE). The TantraYantra
 and DrishtiX names, logos, and icons are brand assets and are not covered by
 the MIT License; see [TRADEMARK.md](TRADEMARK.md).
 
-Third-party components and AI model terms are listed in [NOTICE](NOTICE). The
-model weights are not distributed in this repository or in the installer; they
-are downloaded from their upstream projects and verified by SHA-256.
+Third-party components and AI model terms are listed in [NOTICE](NOTICE). Face
+model weights are not distributed in this repository or in the installer. Their
+licence review is in [docs/FACE_RECOGNITION_LICENSING.md](docs/FACE_RECOGNITION_LICENSING.md).
 
 ---
 

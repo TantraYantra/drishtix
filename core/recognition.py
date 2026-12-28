@@ -71,10 +71,31 @@ _RECOGNIZER = None
 _INIT_ERROR = None
 logger = logging.getLogger("drishtix.recognition")
 
+# Release gate. Both models carry training-data or weight terms that do not
+# clearly allow commercial distribution (see docs/FACE_RECOGNITION_LICENSING.md).
+# The public build keeps face recognition OFF: it does not download, load or run
+# these models. Developers can turn it on with DRISHTIX_DEV_MODELS=1.
+FACE_RELEASE_APPROVED = False
+
+FACE_UNAVAILABLE_MESSAGE = (
+    "Face recognition is not available in this release. Your photos are indexed "
+    "normally; existing people and labels are kept."
+)
+
+
+def face_recognition_allowed() -> bool:
+    """True when face recognition may run: the release is approved, or a developer opted in."""
+    import os
+
+    return FACE_RELEASE_APPROVED or os.environ.get("DRISHTIX_DEV_MODELS") == "1"
+
 
 def get_engine():
     """Initialize the CPU detector and AdaFace recognizer once."""
     global _DETECTOR, _RECOGNIZER, _INIT_ERROR
+    if not face_recognition_allowed():
+        # Checked before any model file is touched or downloaded.
+        raise RuntimeError(FACE_UNAVAILABLE_MESSAGE)
     if _DETECTOR is not None and _RECOGNIZER is not None:
         return _DETECTOR, _RECOGNIZER
     if _INIT_ERROR:
