@@ -49,14 +49,16 @@ def analyse_library(
             else:
                 measurements = analysis.analyse_bgr(image_bgr)
                 height, width = image_bgr.shape[:2]
+                scene = analysis.scene_hint(
+                    path.name, width, height, _has_camera_make(path), image_bgr
+                )
+                flags = analysis.flags_for_scene(measurements["flags"], scene)
                 values = {
                     "dhash": analysis.difference_hash(pil_image),
                     "blur_variance": measurements["blur_variance"],
                     "mean_luma": measurements["mean_luma"],
-                    "flags": measurements["flags"],
-                    "scene_hint": analysis.scene_hint(
-                        path.name, width, height, _has_camera_make(path), image_bgr
-                    ),
+                    "flags": flags,
+                    "scene_hint": scene,
                 }
                 db.save_analysis(int(row["id"]), values)
                 seen += 1

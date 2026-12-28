@@ -262,6 +262,31 @@ def test_module_names_resolve(root: Path) -> None:
                 raise AssertionError(f"{module_path.name} uses {name} without importing it")
 
 
+def test_exact_copies_in_other_folders_are_indexed(root: Path) -> None:
+    """A byte-identical copy in another folder must be indexed so it can be reviewed.
+
+    Rescanning unchanged files still skips them.
+    """
+    _point_database_at(root / "copies")
+    db.init_db()
+    photos = root / "copies" / "photos"
+    folder_a = photos / "a"
+    folder_b = photos / "b"
+    folder_a.mkdir(parents=True, exist_ok=True)
+    folder_b.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (120, 90), (10, 200, 30)).save(folder_a / "shot.jpg", quality=90)
+    (folder_b / "shot.jpg").write_bytes((folder_a / "shot.jpg").read_bytes())
+
+    with mock.patch.object(scanner, "extract_faces", lambda image: []):
+        first = scanner.scan_folder(photos, lambda *a: None, lambda: False)
+        second = scanner.scan_folder(photos, lambda *a: None, lambda: False)
+    assert first["seen"] == 2, first
+    assert second["skipped"] == 2 and second["seen"] == 0, second
+    with db.connect() as con:
+        count = con.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
+    assert count == 2, count
+
+
 def main() -> None:
     root = Path(tempfile.mkdtemp(prefix="drishtix-regress-run-"))
     tests = [
@@ -273,6 +298,7 @@ def main() -> None:
         test_version_comparison,
         test_update_check_states,
         test_module_names_resolve,
+        test_exact_copies_in_other_folders_are_indexed,
     ]
     for test in tests:
         # Each test gets its own folder so database state never leaks between them.

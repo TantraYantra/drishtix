@@ -17,8 +17,12 @@ from PIL import Image
 # Two images whose 64-bit difference hashes differ in at most this many bits are
 # treated as visually similar (resizes, re-saves, light edits).
 NEAR_DUPLICATE_BITS = 5
-# Variance of the Laplacian below this (on a 512-px image) suggests blur.
-BLUR_VARIANCE_THRESHOLD = 80.0
+# Variance of the Laplacian on a grayscale image of at most 1024 px. The threshold is
+# deliberately low: sharp photos with little texture can score in the same range as
+# soft ones, so only very soft frames are flagged. Calibrate on real photos before
+# relying on it (see the known limitations in the README).
+BLUR_VARIANCE_THRESHOLD = 25.0
+ANALYSIS_MAX_SIDE = 1024
 # Mean luminance (0-255) thresholds for under- and over-exposure.
 DARK_MEAN = 45.0
 BRIGHT_MEAN = 215.0
@@ -105,7 +109,7 @@ def near_duplicate_groups(hashes: dict[int, str], max_bits: int = NEAR_DUPLICATE
 def analyse_bgr(image_bgr: np.ndarray) -> dict[str, float | str | list[str]]:
     """Blur, exposure and resolution measurements for one decoded image."""
     height, width = image_bgr.shape[:2]
-    scale = 512 / max(height, width)
+    scale = ANALYSIS_MAX_SIDE / max(height, width)
     small = image_bgr if scale >= 1 else cv2.resize(image_bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
 
@@ -151,6 +155,16 @@ def scene_hint(file_name: str, width: int | None, height: int | None, has_camera
         if bright > 0.7 and dull > 0.7:
             return "Document"
     return "Photo"
+
+
+def flags_for_scene(flags: Iterable[str], scene: str) -> list[str]:
+    """Drop flags that are expected for the scene: flat UI is not blur, a page is bright."""
+    kept = list(flags)
+    if scene == "Screenshot":
+        kept = [flag for flag in kept if flag != FLAG_BLURRY]
+    if scene == "Document":
+        kept = [flag for flag in kept if flag not in (FLAG_BLURRY, FLAG_OVEREXPOSED)]
+    return kept
 
 
 def quality_summary(flags: Iterable[str]) -> str:

@@ -49,6 +49,12 @@ download.
 - **Albums** with create, rename, delete, add/remove items, and cover selection.
   Deleting an album never deletes source media.
 - **Other Photos** for images where no face was detected.
+- **Clean-up** (new): duplicate review and quality suggestions. Exact copies are
+  found by file hash; visually similar photos by a 64-bit difference hash. Blurry,
+  very dark, overexposed and low-resolution photos are listed with the reason.
+  Screenshots and documents are labelled from their filename, shape or page
+  appearance. **Nothing on this page is deleted, moved or changed.** Run
+  *Analyse library* once after scanning; it runs on this PC and loads no model.
 
 ### People and recognition
 - UniFace **RetinaFace** detection and **AdaFace IR-18** recognition on CPU
@@ -286,6 +292,12 @@ searchable. A backup is written first, as for every schema change.
 - When one face has suggestions for two people, the strongest score wins and
   the others are marked rejected. Faces you assigned by hand are never moved
   by bulk confirmation.
+- Clean-up measurements are heuristics. The blur check flags only very soft
+  frames, so it can miss soft photos with little texture; night shots, portraits
+  with bokeh, and smooth scenes can be flagged. Thresholds have not been calibrated
+  on a labelled photo set. Review each suggestion before acting on it.
+- Exact copies in different folders are now indexed (earlier versions skipped
+  them), so they appear on Clean-up. Their files remain where they are.
 - **Other Photos** means no face was detected. It does not prove that no person
   is present.
 - Smart Search is metadata-aware. It does not perform visual semantic scene

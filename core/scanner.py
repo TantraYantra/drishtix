@@ -228,7 +228,11 @@ def scan_folder(
                 raise ScanCancelled()
             try:
                 digest = file_digest(path)
-                if db.photo_hash_exists(digest):
+                # Skip only a file that is already indexed at this path with the same
+                # content. Exact copies in other folders are indexed too, so they can
+                # be reviewed as duplicates on the Clean-up page.
+                known = db.photo_by_path(str(path))
+                if known and known.get("file_hash") == digest:
                     skipped += 1
                     progress(index, total, path.name, seen, face_count, skipped, errors)
                     continue

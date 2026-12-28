@@ -6,6 +6,22 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **Clean-up page.** Duplicate review (exact copies by file hash, visually
+  similar photos by a difference hash), and suggestions for possibly blurry,
+  very dark, overexposed and low-resolution photos, plus screenshot and document
+  labels. Suggestions only; nothing is deleted or moved. Run *Analyse library*
+  from the page. It loads no model and sends nothing.
+- Schema version 5 adds analysis columns. Existing libraries are analysed the
+  first time the analysis runs; the backup-before-migration behaviour is unchanged.
+
+### Changed
+
+- Exact copies of a photo in another folder are now indexed, so they can be
+  reviewed. Previously the second copy was counted as "duplicate skipped" and
+  never shown. Rescanning unchanged files still skips them.
+
 ### Fixed
 
 - **Face rebuild could delete confirmed labels.** If a video triggered a face
