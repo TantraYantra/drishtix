@@ -66,7 +66,13 @@ def main() -> None:
         scanner.VIDEO_THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
         db.init_db()
 
-        settings = {"auto_assign": False, "review_threshold": 0.38, "auto_threshold": 0.52}
+        # Smart categories download a model; these tests cover indexing only.
+        settings = {
+            "auto_assign": False,
+            "review_threshold": 0.38,
+            "auto_threshold": 0.52,
+            "smart_categories": False,
+        }
         scanner._settings = lambda: settings
         scanner.extract_faces = fake_faces
 

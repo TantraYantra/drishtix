@@ -29,8 +29,10 @@ semantic versioning.
   Tags appear in the viewer details and are matched by Smart Search. Photos
   already in the library are tagged on the next scan. Settings > Recognition
   turns this off. The model is downloaded once from a pinned GitHub URL and
-  checked against its SHA-256. CPU cost measured at about 29 ms per photo.
-  Accuracy on your own photos was not measured on a labelled set.
+  checked against its SHA-256. Measured on 200 synthetic 12 MP JPEGs (one run
+  each, same library): first scan 68.4 s without tags and 92.7 s with tags, so
+  tagging added about 0.12 s of wall time per photo on this PC. Accuracy on your
+  own photos was not measured on a labelled set.
 
 ### Changed
 

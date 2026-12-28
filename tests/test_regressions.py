@@ -277,7 +277,8 @@ def test_exact_copies_in_other_folders_are_indexed(root: Path) -> None:
     Image.new("RGB", (120, 90), (10, 200, 30)).save(folder_a / "shot.jpg", quality=90)
     (folder_b / "shot.jpg").write_bytes((folder_a / "shot.jpg").read_bytes())
 
-    with mock.patch.object(scanner, "extract_faces", lambda image: []):
+    with mock.patch.object(scanner, "extract_faces", lambda image: []), \
+            mock.patch.object(scanner, "SceneTagger", lambda: None):
         first = scanner.scan_folder(photos, lambda *a: None, lambda: False)
         second = scanner.scan_folder(photos, lambda *a: None, lambda: False)
     assert first["seen"] == 2, first
