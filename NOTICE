@@ -59,6 +59,22 @@ under MIT and state no further restriction, and UniFace's licence page lists
 both as MIT. This notice records that provenance so downstream users can make
 their own judgement; it is not legal advice.
 
+### MobileNetV2 (ImageNet) — smart categories
+
+- Model: MobileNetV2, ONNX file `mobilenetv2-7.onnx` (ONNX Model Zoo)
+- Source: https://github.com/onnx/models (validated/vision/classification/mobilenet)
+- License: Apache License 2.0 (the Model Zoo `LICENSE` file)
+- Original architecture: Sandler et al., MobileNetV2 (Google)
+- Trained on ImageNet (ILSVRC 2012). ImageNet's access terms
+  (https://image-net.org) state non-commercial research use. The upstream weights
+  are published under Apache-2.0, but the training-data terms are a separate
+  question you should judge for your use. This is not legal advice.
+- Class names in `core/scene_labels.txt` come from the Model Zoo `synset.txt`
+  (WordNet names; WordNet is distributed under a permissive licence).
+- DrishtiX does not include this model in the installer. It downloads the file
+  once from the pinned GitHub URL above and checks its SHA-256
+  (`c1c51358…d042f`) before use.
+
 If you need a stack with no dataset ambiguity, EdgeFace (BSD-3-Clause, Idiap
 Research Institute) and OpenCV YuNet (MIT) are drop-in alternatives.
 

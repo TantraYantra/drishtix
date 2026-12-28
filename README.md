@@ -76,7 +76,11 @@ download.
 
 ### Organisation and diagnostics
 - Metadata-aware **Smart Search** across filenames, people, dates, categories,
-  favorites, and media types.
+  smart tags, favorites, and media types.
+- **Smart categories**: a local image classifier tags each photo with broad
+  groups (Pets, Animals, Food & drink, Landscapes, Vehicles, Buildings,
+  Documents & screens, People). A tag is added only when the classifier is
+  confident. Settings can turn this off.
 - **Scan History** with completed, cancelled, and failed scans.
 - Dashboard totals for media, people, faces, favorites, and library size.
 - Settings for theme, recognition thresholds, and data tools.
@@ -137,6 +141,7 @@ python tests\test_regressions.py
 python tests\test_ui_smoke.py
 python tests\test_analysis.py
 python tests\test_viewer.py
+python tests\test_scene.py
 ```
 
 A synthetic large-library timing run is separate and is not a pass/fail test:
@@ -156,6 +161,7 @@ python tests\benchmark_large_library.py 2000
   states, and checks that module names used at runtime are imported.
 - `test_analysis.py` covers the Clean-up measurements (duplicates, blur,
   exposure, low resolution, scene hints) and schema v5.
+- `test_scene.py` covers smart categories: label groups, tag threshold, search, scan tagging of new and already-indexed photos, the unavailable-model path, and the pinned model URL (`DRISHTIX_TEST_SCENE_MODEL` enables a real offline inference check)
 - `test_viewer.py` covers previous/next, zoom, full screen and the missing-file path
   in the real photo viewer.
 - `test_ui_smoke.py` builds the full Tk interface, visits every page, and checks
@@ -253,8 +259,9 @@ drishtix.log       rotating diagnostic log
 - Nothing is uploaded to TantraYantra as part of normal library, recognition, or
   search workflows.
 - DrishtiX contacts only these hosts:
-  1. **github.com**: the two face models, downloaded during installation or on
-     first face recognition only when a file is missing. Each file is checked
+  1. **github.com**: the AI model files (two face models and the smart-category
+     classifier), downloaded during installation or on first use only when a file
+     is missing. Each file is checked
      against a pinned SHA-256 and nothing else is downloaded. If the download
      fails, the app shows an error and contacts no other host.
   2. **api.github.com**: an update check, only when you choose **Check for
@@ -321,9 +328,11 @@ searchable. A backup is written first, as for every schema change.
   them), so they appear on Clean-up. Their files remain where they are.
 - **Other Photos** means no face was detected. It does not prove that no person
   is present.
-- Smart Search is metadata-aware. It does not perform visual semantic scene
-  recognition, so it cannot find "beach" or "sunset" unless that information is
-  present in a filename, person name, date, category, or media type.
+- Smart categories come from a 1,000-class ImageNet classifier grouped into eight
+  broad tags. They are suggestions, not guaranteed labels. Accuracy on your own
+  photos was not measured on a labelled set for this release. Smart Search matches
+  these tags and other metadata; it does not search for arbitrary scenes such as
+  "beach" or "sunset" unless a tag or metadata field contains that word.
 - Video playback depends on the codecs available in the bundled OpenCV build.
   Indexing and first-frame thumbnails may still work when playback does not.
 - Trash is a reversible in-app state and does not remove files from disk.
@@ -339,6 +348,10 @@ searchable. A backup is written first, as for every schema change.
 
 - Detection: **RetinaFace** (face boxes and five-point alignment landmarks).
 - Recognition: **AdaFace IR-18**, producing 512-dimensional embeddings.
+- Smart categories: **MobileNetV2** (ONNX Model Zoo, Apache-2.0, trained on
+  ImageNet), about 14 MB, downloaded once from its pinned GitHub URL and checked
+  against a SHA-256 hash. Runs on the CPU. Labels are grouped into the tags shown
+  in the app. See NOTICE for the ImageNet training-data terms.
 - Runtime: **ONNX Runtime CPU** through **UniFace 4.2.1**.
 
 UniFace source code is MIT-licensed. Its model-credit page lists AdaFace code

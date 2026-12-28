@@ -21,7 +21,7 @@ a = Analysis(
     ["main.py"],
     pathex=["."],
     binaries=binaries,
-    datas=datas + [("assets", "assets"), ("VERSION", "."), ("NOTICE", "."), ("LICENSE", ".")],
+    datas=datas + [("assets", "assets"), ("VERSION", "."), ("NOTICE", "."), ("LICENSE", "."), ("core/scene_labels.txt", "core")],
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

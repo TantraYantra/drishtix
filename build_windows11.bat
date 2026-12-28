@@ -23,6 +23,7 @@ python tests\test_scanner.py || goto :error
 python tests\test_ui_smoke.py || goto :error
 python tests\test_analysis.py || goto :error
 python tests\test_viewer.py || goto :error
+python tests\test_scene.py || goto :error
 
 echo [DrishtiX] Building onedir application...
 if exist build rmdir /s /q build

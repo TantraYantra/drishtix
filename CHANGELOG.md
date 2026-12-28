@@ -18,8 +18,19 @@ semantic versioning.
   very dark, overexposed and low-resolution photos, plus screenshot and document
   labels. Suggestions only; nothing is deleted or moved. Run *Analyse library*
   from the page. It loads no model and sends nothing.
+- Schema version 6 adds the smart-tag table and a per-photo model marker.
 - Schema version 5 adds analysis columns. Existing libraries are analysed the
   first time the analysis runs; the backup-before-migration behaviour is unchanged.
+- **Smart categories.** A local MobileNetV2 classifier (ONNX Model Zoo, Apache-2.0,
+  ImageNet-trained, about 14 MB) tags each photo with Pets, Animals, Food & drink,
+  Landscapes, Vehicles, Buildings, Documents & screens, or People. A tag is added
+  only when the classifier's probability for that group is high, and a group must
+  also beat its share of a uniform output, so an unclear photo gets no tag.
+  Tags appear in the viewer details and are matched by Smart Search. Photos
+  already in the library are tagged on the next scan. Settings > Recognition
+  turns this off. The model is downloaded once from a pinned GitHub URL and
+  checked against its SHA-256. CPU cost measured at about 29 ms per photo.
+  Accuracy on your own photos was not measured on a labelled set.
 
 ### Changed
 

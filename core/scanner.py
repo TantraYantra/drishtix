@@ -26,6 +26,7 @@ from app_paths import (
     load_settings,
 )
 from core.recognition import extract_faces
+from core.scene import MODEL_ID as SCENE_MODEL_ID, SceneTagger
 from core.thumbnails import save_image_thumbnail
 from database import db
 
@@ -224,6 +225,8 @@ def scan_folder(
     logger.info("Scanning %s (%d candidate media files)", folder, len(paths))
     cfg = _settings()
     known_faces = KnownFaceIndex()
+    tagger = SceneTagger() if cfg.get("smart_categories", True) else None
+    scene_warning: str | None = None
 
     # One shared connection per scan instead of one per database call. Committed
     # every BATCH_COMMIT_EVERY files so progress survives a crash or cancellation.
@@ -242,6 +245,17 @@ def scan_folder(
                 known = db.photo_by_path(str(path))
                 if known and known.get("file_hash") == digest:
                     skipped += 1
+                    # Photos indexed before smart tags existed are tagged once here.
+                    if (
+                        tagger is not None
+                        and known.get("media_type") != "video"
+                        and known.get("scene_model") != SCENE_MODEL_ID
+                    ):
+                        _, tag_image = _read_image(path)
+                        if tag_image is not None:
+                            scene_warning = scene_warning or _tag_scene(
+                                tagger, int(known["id"]), tag_image, path
+                            )
                     progress(index, total, path.name, seen, face_count, skipped, errors)
                     continue
 
@@ -325,6 +339,8 @@ def scan_folder(
                             )
                     if found_faces:
                         db.set_photo_category(photo_id, "People")
+                    if tagger is not None and pil_image is not None:
+                        scene_warning = scene_warning or _tag_scene(tagger, photo_id, pil_image, path)
 
                 seen += 1
             except ScanCancelled:
@@ -352,6 +368,11 @@ def scan_folder(
         except Exception:
             logger.exception("Could not record scan history")
 
+    if ai_warning is None and scene_warning:
+        ai_warning = (
+            "Smart categories are unavailable for this scan. Your photos were still "
+            "indexed. Details: " + scene_warning
+        )
     result = {
         "seen": seen,
         "faces": face_count,
@@ -365,6 +386,23 @@ def scan_folder(
     }
     logger.info("Scan finished: %s", result)
     return result
+
+
+def _tag_scene(tagger: SceneTagger, photo_id: int, image: Image.Image, path: Path) -> str | None:
+    """Store smart tags for one photo. Returns a warning when the model is unavailable.
+
+    A photo the model cannot classify keeps no tags and is retried on a later scan.
+    A model that cannot load is not retried for each photo in the same scan.
+    """
+    try:
+        tags = tagger.tags_for(image)
+    except RuntimeError as exc:
+        return str(exc)
+    except Exception as exc:
+        logger.warning("[DrishtiX smart tags] %s: %s", path, exc, exc_info=True)
+        return None
+    db.set_scene_tags(photo_id, SCENE_MODEL_ID, tags)
+    return None
 
 
 def classify_photo(path: str | Path, width: int, height: int, face_count: int = 0) -> str:

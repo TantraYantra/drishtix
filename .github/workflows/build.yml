@@ -52,10 +52,13 @@ jobs:
       - name: Viewer tests (navigation, zoom, fullscreen)
         run: python tests/test_viewer.py
 
+      - name: Smart category tests (labels, tagging, scan, pinned model)
+        run: python tests/test_scene.py
+
       - name: Static check (undefined names and syntax)
         run: |
           python -m pip install pyflakes
-          python -m pyflakes core database ui app_paths.py main.py tests/test_regressions.py tests/test_analysis.py tests/test_viewer.py
+          python -m pyflakes core database ui app_paths.py main.py tests/test_regressions.py tests/test_analysis.py tests/test_viewer.py tests/test_scene.py
 
   build:
     name: Package Windows installer

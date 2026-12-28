@@ -1813,8 +1813,9 @@ class DrishtiXApp(tk.Tk):
                     self.fonts,
                     "\uE721",
                     "No matches in this library.",
-                    "Smart Search is metadata-aware: it searches filenames, people, dates, "
-                    "categories, favorites and media types. It does not claim visual scene recognition.",
+                    "Smart Search searches filenames, people, dates, categories, smart tags, "
+                    "favorites and media types. Smart tags are suggestions from a local image "
+                    "classifier, not guaranteed labels.",
                 ).pack(anchor="w", pady=22)
                 return
             grid = PhotoGrid(
@@ -2683,6 +2684,20 @@ class DrishtiXApp(tk.Tk):
             anchor="w",
             cursor="hand2",
         ).pack(anchor="w", pady=(0, 10))
+        smart = tk.BooleanVar(value=bool(cfg.get("smart_categories", True)))
+        tk.Checkbutton(
+            recognition_inner,
+            text="Tag photos by what they show (smart categories, runs on this PC)",
+            variable=smart,
+            bg=self.theme.panel,
+            fg=self.theme.text,
+            selectcolor=self.theme.panel2,
+            activebackground=self.theme.panel,
+            activeforeground=self.theme.text,
+            font=self.fonts.text(9),
+            anchor="w",
+            cursor="hand2",
+        ).pack(anchor="w", pady=(0, 10))
         review_var = tk.DoubleVar(value=float(cfg.get("review_threshold", 0.38)))
         auto_var = tk.DoubleVar(value=float(cfg.get("auto_threshold", 0.52)))
 
@@ -2786,6 +2801,7 @@ class DrishtiXApp(tk.Tk):
                 {
                     "theme": theme_var.get(),
                     "auto_assign": bool(auto.get()),
+                    "smart_categories": bool(smart.get()),
                     "review_threshold": round(float(review_var.get()), 3),
                     "auto_threshold": round(float(auto_var.get()), 3),
                 }
@@ -2977,9 +2993,9 @@ class DrishtiXApp(tk.Tk):
             ),
             (
                 "Search scope",
-                "Smart Search is metadata-aware. It searches filenames, people you have named, dates, "
-                "categories, favorites and media types. It does not claim visual scene understanding "
-                "and never sends your library off-device.",
+                "Smart Search searches filenames, people you have named, dates, categories, smart "
+                "tags, favorites and media types. Smart tags are suggestions from a classifier that "
+                "runs on this PC; they can be wrong. Nothing is sent off-device.",
             ),
             (
                 "Data location",
@@ -3140,6 +3156,10 @@ class DrishtiXApp(tk.Tk):
                 meta_bits.append(duration)
         if photo.get("category"):
             meta_bits.append(str(photo["category"]))
+        if photo.get("id"):
+            top_tags = list(db.scene_tags(int(photo["id"])))[:2]
+            if top_tags:
+                meta_bits.append(", ".join(top_tags))
         if photo.get("date_taken"):
             meta_bits.append(display_date(photo["date_taken"]))
         tk.Label(

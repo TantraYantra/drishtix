@@ -22,7 +22,7 @@ from app_paths import (
     ensure_user_data,
 )
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 logger = logging.getLogger(__name__)
 
 # Keep DB_PATH as a module-level variable so isolated tests can override it.
@@ -223,6 +223,12 @@ def init_db() -> None:
                 added_at TEXT NOT NULL,
                 PRIMARY KEY(album_id, photo_id)
             );
+            CREATE TABLE IF NOT EXISTS photo_tags(
+                photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+                tag TEXT NOT NULL,
+                score REAL NOT NULL,
+                PRIMARY KEY(photo_id, tag)
+            );
             """
         )
         cols = {row[1] for row in con.execute("PRAGMA table_info(photos)").fetchall()}
@@ -241,6 +247,7 @@ def init_db() -> None:
             "quality_flags": "TEXT",
             "scene_hint": "TEXT",
             "analysed_at": "TEXT",
+            "scene_model": "TEXT",
         }
         for name, declaration in migrations.items():
             if name not in cols:
@@ -256,6 +263,7 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_photos_scanned ON photos(scanned_at);
             CREATE INDEX IF NOT EXISTS idx_photos_deleted ON photos(deleted_at);
             CREATE INDEX IF NOT EXISTS idx_photos_dhash ON photos(dhash);
+            CREATE INDEX IF NOT EXISTS idx_photo_tags_tag ON photo_tags(tag);
             """
         )
         # Full-text search virtual table for fast Smart Search queries.
@@ -314,6 +322,43 @@ def database_info(check_integrity: bool = False) -> dict[str, Any]:
         except sqlite3.DatabaseError as exc:
             info["integrity"] = f"error: {exc}"
     return info
+
+
+def set_scene_tags(photo_id: int, model_id: str, tags: dict[str, float]) -> None:
+    """Replace a photo's scene tags and record which model produced them.
+
+    A photo with no confident tag gets no rows, but ``scene_model`` is still set,
+    so later scans do not classify it again.
+    """
+    with connect() as con:
+        con.execute("DELETE FROM photo_tags WHERE photo_id=?", (int(photo_id),))
+        con.executemany(
+            "INSERT INTO photo_tags(photo_id, tag, score) VALUES(?,?,?)",
+            [(int(photo_id), str(tag), float(score)) for tag, score in tags.items()],
+        )
+        con.execute("UPDATE photos SET scene_model=? WHERE id=?", (model_id, int(photo_id)))
+
+
+def scene_tags(photo_id: int) -> dict[str, float]:
+    with connect() as con:
+        rows = con.execute(
+            "SELECT tag, score FROM photo_tags WHERE photo_id=? ORDER BY score DESC", (int(photo_id),)
+        ).fetchall()
+        return {row[0]: float(row[1]) for row in rows}
+
+
+def tag_counts() -> list[tuple[str, int]]:
+    """How many live (not trashed) photos carry each smart tag."""
+    with connect() as con:
+        rows = con.execute(
+            """
+            SELECT pt.tag, COUNT(*) FROM photo_tags pt
+            JOIN photos p ON p.id = pt.photo_id
+            WHERE p.deleted_at IS NULL
+            GROUP BY pt.tag ORDER BY COUNT(*) DESC, pt.tag
+            """
+        ).fetchall()
+        return [(row[0], int(row[1])) for row in rows]
 
 
 def set_photo_category(photo_id: int, category: str) -> None:
@@ -953,10 +998,11 @@ def all_photos(
             clauses.append("is_archived=0")
     if search:
         clauses.append(
-            "(path LIKE ? OR category LIKE ? OR COALESCE(date_taken,scanned_at) LIKE ?)"
+            "(path LIKE ? OR category LIKE ? OR COALESCE(date_taken,scanned_at) LIKE ? "
+            "OR id IN (SELECT photo_id FROM photo_tags WHERE tag LIKE ?))"
         )
         pattern = f"%{search}%"
-        params.extend([pattern, pattern, pattern])
+        params.extend([pattern, pattern, pattern, pattern])
     if category != "All":
         clauses.append("COALESCE(category,'Unclassified')=?")
         params.append(category)
