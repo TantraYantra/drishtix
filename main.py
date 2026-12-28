@@ -11,7 +11,19 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import sys
+
+# Headless self-check for release testing. It runs before anything imports
+# app_paths, because that module fixes the user-data folder at import time.
+# With --profile it points LOCALAPPDATA at a throwaway folder first.
+if "--self-check" in sys.argv:
+    if "--profile" in sys.argv:
+        os.environ["LOCALAPPDATA"] = sys.argv[sys.argv.index("--profile") + 1]
+    from core.selfcheck import main as _self_check
+
+    raise SystemExit(_self_check(sys.argv[1:]))
+
 import tkinter as tk
 from tkinter import messagebox
 

@@ -79,8 +79,9 @@ needs a legal decision or a replacement.
   question you should judge for your use. This is not legal advice.
 - Class names in `core/scene_labels.txt` come from the Model Zoo `synset.txt`
   (WordNet names; WordNet is distributed under a permissive licence).
-- DrishtiX does not include this model in the installer. It downloads the file
-  once from the pinned GitHub URL above and checks its SHA-256
+- DrishtiX does not include this model in the installer, and the public build
+  never downloads or runs it. Developer builds (`DRISHTIX_DEV_MODELS=1`) download
+  it once from the pinned GitHub URL above and check its SHA-256
   (`c1c51358…d042f`) before use.
 
 If you need a stack with no dataset ambiguity, EdgeFace (BSD-3-Clause, Idiap
