@@ -31,17 +31,18 @@ MODEL_SIZE_BYTES = 14_246_826
 # Release gate. The ImageNet training-data terms are limited to non-commercial
 # research, and whether they reach trained weights is unresolved (see NOTICE). Until
 # that is settled, the public release does not download or run this model. Developers
-# and tests enable it with DRISHTIX_DEV_MODELS=1.
+# and source-run tests enable it with DRISHTIX_DEV_MODELS=1. The production
+# executable ignores that variable (core/dev_gate.py).
 MODEL_RELEASE_APPROVED = False
 
 
 def tagging_allowed(settings: dict) -> bool:
     """True when smart categories may run: the user has them on, and the model is released or in development."""
-    import os
+    from core.dev_gate import developer_models_enabled
 
     if not settings.get("smart_categories", True):
         return False
-    return MODEL_RELEASE_APPROVED or os.environ.get("DRISHTIX_DEV_MODELS") == "1"
+    return MODEL_RELEASE_APPROVED or developer_models_enabled()
 
 
 INPUT_SIZE = 224

@@ -74,7 +74,8 @@ logger = logging.getLogger("drishtix.recognition")
 # Release gate. Both models carry training-data or weight terms that do not
 # clearly allow commercial distribution (see docs/FACE_RECOGNITION_LICENSING.md).
 # The public build keeps face recognition OFF: it does not download, load or run
-# these models. Developers can turn it on with DRISHTIX_DEV_MODELS=1.
+# these models. Developers can turn it on with DRISHTIX_DEV_MODELS=1 in a source
+# run only; the production executable ignores that variable (core/dev_gate.py).
 FACE_RELEASE_APPROVED = False
 
 FACE_UNAVAILABLE_MESSAGE = (
@@ -85,9 +86,9 @@ FACE_UNAVAILABLE_MESSAGE = (
 
 def face_recognition_allowed() -> bool:
     """True when face recognition may run: the release is approved, or a developer opted in."""
-    import os
+    from core.dev_gate import developer_models_enabled
 
-    return FACE_RELEASE_APPROVED or os.environ.get("DRISHTIX_DEV_MODELS") == "1"
+    return FACE_RELEASE_APPROVED or developer_models_enabled()
 
 
 def get_engine():

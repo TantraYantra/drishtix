@@ -88,6 +88,9 @@ def main(argv: list[str] | None = None) -> int:
     report["face_recognition_allowed_with_default_settings"] = _recognition.face_recognition_allowed()
     report["scene_model_release_approved"] = bool(scene.MODEL_RELEASE_APPROVED)
     report["dev_models_env"] = os.environ.get("DRISHTIX_DEV_MODELS", "")
+    from core.dev_gate import developer_models_enabled
+
+    report["developer_models_enabled"] = bool(developer_models_enabled())
     report["smart_categories_allowed_with_default_settings"] = scene.tagging_allowed({"smart_categories": True})
     try:
         report["scene_label_names_loaded"] = len(scene._label_names())

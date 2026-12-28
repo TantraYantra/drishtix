@@ -65,7 +65,13 @@ the decision.
 - Public 1.2.0 build: **face recognition is off.** The code does not download, load
   or run any face model. The installer no longer downloads any face model. The
   About dialog, NOTICE and README state that face recognition is not in this release.
-- Developer builds: face code is gated by `DRISHTIX_DEV_MODELS=1`, for local testing only.
+- Source runs: face code is gated by `DRISHTIX_DEV_MODELS=1`, for local testing only.
+  The production executable is a frozen PyInstaller build. `core/dev_gate.py` returns
+  false whenever `sys.frozen` is set, so the variable has no effect there. A regression
+  test (`tests/test_face_release_gate.py`) checks this.
+- Differences from 1.1.0: version 1.1.0 downloaded and ran these models. Version 1.2.0
+  does not. Upgrading keeps people, labels and face records, but does not restore face
+  recognition. Model files already on disk from 1.1.0 are not deleted and are not used.
 - Data: nothing is deleted. Existing people, confirmed labels, face rows and
   embeddings are kept. Re-indexing does nothing when face recognition is off, so it
   cannot remove a label.

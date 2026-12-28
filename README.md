@@ -65,8 +65,8 @@ optional **Check for updates**.
   faces in new photos, and does not download, load or run any face model.
 - People, confirmed labels and face records already in an existing library are
   kept. Nothing is deleted.
-- Developer builds only: with `DRISHTIX_DEV_MODELS=1`, the code can run its
-  face pipeline for local testing. See [Face recognition](#face-recognition-not-in-this-release).
+- Source runs only: with `DRISHTIX_DEV_MODELS=1`, the source code can run its
+  face pipeline for local testing. The production executable ignores this variable. See [Face recognition](#face-recognition-not-in-this-release).
 - Adjustable review and auto-assignment thresholds in Settings.
 - AI reindex command for libraries created by older builds, or for photos that
   were indexed before the AI models were available.
@@ -76,7 +76,7 @@ optional **Check for updates**.
   smart tags, favorites, and media types.
 - Smart categories (photo tagging) are **not in the public release**. The model
   they need is held back until its training-data licence is resolved (see
-  NOTICE). Developer builds can enable them with `DRISHTIX_DEV_MODELS=1`.
+  NOTICE). Source runs can enable them with `DRISHTIX_DEV_MODELS=1`; the production executable ignores that variable.
 - **Scan History** with completed, cancelled, and failed scans.
 - Dashboard totals for media, people, faces, favorites, and library size.
 - Settings for theme, recognition thresholds, and data tools.
@@ -113,7 +113,7 @@ python main.py
 Alternatively, run `run_windows.bat`, which creates `.venv` with `py -3.11` when
 needed, installs the runtime requirements, and starts the app.
 
-Developer builds only (`DRISHTIX_DEV_MODELS=1`) store any downloaded model files in:
+Source runs only (`DRISHTIX_DEV_MODELS=1`) store any downloaded model files in:
 
 ```text
 %LOCALAPPDATA%\TantraYantra\DrishtiX\models
@@ -253,7 +253,7 @@ drishtix.log       rotating diagnostic log
 - Nothing is uploaded to TantraYantra as part of normal library, recognition, or
   search workflows.
 - DrishtiX contacts only these hosts:
-  1. **github.com**: nothing in the public release. Developer builds
+  1. **github.com**: nothing in the public release. Source runs
      (`DRISHTIX_DEV_MODELS=1`) fetch pinned model files only when one is missing,
      check each against its pinned SHA-256, and contact no other host for them.
   2. **api.github.com**: an update check, only when you choose **Check for
@@ -283,6 +283,20 @@ To move or back up a library, close DrishtiX and copy the entire
    backup.
 5. Face recognition is not in this release, so **Rebuild AI face index** is
    unavailable. Existing labels are kept.
+
+### What changes from 1.1.0
+
+- Version 1.1.0 installed and ran face recognition. Its installer downloaded the
+  RetinaFace and AdaFace model files, and it detected faces in new photos.
+- Version 1.2.0 does not download, load or run those models, and it does not
+  detect faces in new photos. Setting `DRISHTIX_DEV_MODELS=1` has no effect in the
+  1.2.0 executable.
+- Upgrading from 1.1.0 keeps your people, confirmed labels and face records. It
+  does not give you 1.1.0's face recognition back. Face recognition stays off in
+  1.2.0 until a future release ships with models that have clear rights.
+- Model files that 1.1.0 already placed in
+  `%LOCALAPPDATA%\TantraYantra\DrishtiX\models` are not deleted by 1.2.0's
+  installer or uninstaller. 1.2.0 does not use them.
 
 Confirmed person links are preserved where old and new face boxes overlap
 sufficiently. Uncertain mappings remain unassigned for review.
@@ -344,8 +358,8 @@ Details, sources and the replacement check are in
 [docs/FACE_RECOGNITION_LICENSING.md](docs/FACE_RECOGNITION_LICENSING.md).
 
 - Smart categories (MobileNetV2, ImageNet) are also not in the public release. See NOTICE.
-- Runtime for developer builds: **ONNX Runtime CPU** through **UniFace 4.2.1**.
-- Developer builds only (`DRISHTIX_DEV_MODELS=1`) may fetch the pinned model files
+- Runtime for source runs: **ONNX Runtime CPU** through **UniFace 4.2.1**.
+- Source runs only (`DRISHTIX_DEV_MODELS=1`) may fetch the pinned model files
   for local testing. Do not redistribute those files.
 
 ---
@@ -383,7 +397,7 @@ VERSION                 application version (1.2.0)
 `%LOCALAPPDATA%\TantraYantra\DrishtiX\drishtix.log` for the traceback. A
 startup error dialog also points to this file.
 
-**Model download fails (developer builds only).** Check internet access, then
+**Model download fails (source runs only).** Check internet access, then
 retry. The cache is under `%LOCALAPPDATA%\TantraYantra\DrishtiX\models`. Delete
 the cache only if you want to force a fresh download.
 

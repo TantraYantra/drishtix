@@ -75,6 +75,34 @@ def test_extract_faces_refuses_before_touching_models() -> None:
     raise AssertionError("extract_faces must refuse in the public build")
 
 
+def test_developer_switch_cannot_enable_models_in_frozen_build() -> None:
+    """The production executable is frozen. DRISHTIX_DEV_MODELS=1 must not enable any model there."""
+    from core import scene
+    from core.dev_gate import developer_models_enabled
+
+    os.environ["DRISHTIX_DEV_MODELS"] = "1"
+    try:
+        # Source run: the switch works (control, so the test is not vacuous).
+        assert developer_models_enabled() is True
+        assert recognition.face_recognition_allowed() is True
+        assert scene.tagging_allowed({"smart_categories": True}) is True
+
+        # Frozen production executable: the same variable must have no effect.
+        with mock.patch.object(sys, "frozen", True, create=True):
+            assert developer_models_enabled() is False
+            assert recognition.face_recognition_allowed() is False
+            assert scene.tagging_allowed({"smart_categories": True}) is False
+            with mock.patch.object(recognition, "ensure_local_models", _no_model_download):
+                try:
+                    recognition.get_engine()
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("frozen build must not initialise face models")
+    finally:
+        os.environ.pop("DRISHTIX_DEV_MODELS", None)
+
+
 def test_scan_indexes_photos_without_face_detection(root: Path) -> None:
     _point_database_at(root / "scan")
     db.init_db()
@@ -125,6 +153,7 @@ def main() -> None:
         test_public_default_is_off,
         test_engine_refuses_before_touching_models,
         test_extract_faces_refuses_before_touching_models,
+        test_developer_switch_cannot_enable_models_in_frozen_build,
     ]
     failures = 0
     for test in tests:

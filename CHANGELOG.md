@@ -23,7 +23,7 @@ semantic versioning.
   first time the analysis runs; the backup-before-migration behaviour is unchanged.
 - **Smart categories (held back from the public release).** The code is in place, but the
   MobileNetV2 model it needs is not distributed or run until its ImageNet training-data
-  licence is resolved; see NOTICE. Developer builds set `DRISHTIX_DEV_MODELS=1`. The
+  licence is resolved; see NOTICE. Source runs set `DRISHTIX_DEV_MODELS=1`; the production executable ignores it. The
   feature description that follows is the implementation, not a shipped feature. A local MobileNetV2 classifier (ONNX Model Zoo, Apache-2.0,
   ImageNet-trained, about 14 MB) tags each photo with Pets, Animals, Food & drink,
   Landscapes, Vehicles, Buildings, Documents & screens, or People. A tag is added
@@ -44,8 +44,8 @@ semantic versioning.
   no replacement has verified rights either (see `docs/FACE_RECOGNITION_LICENSING.md`).
   The public build no longer downloads or runs face models. The installer downloads
   nothing. Your photos are still indexed. People, labels and face records already in
-  a library are kept, not deleted. Developer builds keep the face code behind
-  `DRISHTIX_DEV_MODELS=1`. The About dialog, README and NOTICE now say so.
+  a library are kept, not deleted. Source runs keep the face code behind
+  `DRISHTIX_DEV_MODELS=1`; the production executable ignores that variable. The About dialog, README and NOTICE now say so.
 
 - Exact copies of a photo in another folder are now indexed, so they can be
   reviewed. Previously the second copy was counted as "duplicate skipped" and
