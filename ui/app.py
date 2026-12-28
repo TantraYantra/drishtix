@@ -101,7 +101,7 @@ class NavItem(tk.Frame):
             width=2,
             anchor="center",
         )
-        self.icon.pack(side="left", padx=(10, 2), pady=7)
+        self.icon.pack(side="left", padx=(10, 2), pady=4)
         self.text = tk.Label(
             self,
             text=label,
@@ -110,12 +110,28 @@ class NavItem(tk.Frame):
             font=app.fonts.text(9),
             anchor="w",
         )
-        self.text.pack(side="left", fill="x", expand=True, padx=(0, 10), pady=7)
+        self.text.pack(side="left", fill="x", expand=True, padx=(0, 10), pady=4)
         bind_tree(self, "<Button-1>", self._click)
         bind_tree(self, "<Enter>", self._enter)
         bind_tree(self, "<Leave>", self._leave)
-        bind_tree(self, "<space>", self._click)
-        bind_tree(self, "<Return>", self._click)
+        # Keyboard: Tab reaches each item, Enter/Space opens it, Up/Down move between items.
+        self.configure(takefocus=True, highlightthickness=0)
+        self.bind("<FocusIn>", self._focus_in, add="+")
+        self.bind("<FocusOut>", self._focus_out, add="+")
+        self.bind("<space>", self._click, add="+")
+        self.bind("<Return>", self._click, add="+")
+        self.bind("<Up>", lambda _e: app.move_nav_focus(self, -1), add="+")
+        self.bind("<Down>", lambda _e: app.move_nav_focus(self, 1), add="+")
+
+    def _focus_in(self, _event=None) -> None:
+        self.indicator.configure(bg=self.app.theme.cyan, width=3)
+        self.configure(bg=self.app.theme.hover)
+        for child in (self.icon, self.text):
+            child.configure(bg=self.app.theme.hover)
+
+    def _focus_out(self, _event=None) -> None:
+        if not self._active:
+            self._leave()
 
     def _click(self, _event=None) -> None:
         self.command()
@@ -389,10 +405,10 @@ class DrishtiXApp(tk.Tk):
                 fg=self.sidebar_muted,
                 font=self.fonts.text(7, "bold"),
                 anchor="w",
-            ).pack(fill="x", padx=22, pady=(15, 5))
+            ).pack(fill="x", padx=22, pady=(9, 2))
             for label, icon, command in entries:
                 item = NavItem(nav_inner, icon, label, command, self)
-                item.pack(fill="x", padx=10, pady=1)
+                item.pack(fill="x", padx=10, pady=0)
                 self.nav_items[label] = item
 
         fixed = tk.Frame(self.sidebar, bg=self.sidebar_bg)
@@ -629,6 +645,15 @@ class DrishtiXApp(tk.Tk):
     def _set_active_nav(self, label: str) -> None:
         for name, item in self.nav_items.items():
             item.set_active(name == label)
+
+    def move_nav_focus(self, current: "NavItem", step: int) -> str:
+        """Move keyboard focus to the next or previous navigation item."""
+        items = list(self.nav_items.values())
+        if current not in items:
+            return "break"
+        target = items[(items.index(current) + step) % len(items)]
+        target.focus_set()
+        return "break"
 
     def _panel(self, parent: tk.Misc, padx: int = 20, pady: int = 18):
         outer = tk.Frame(

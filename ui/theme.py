@@ -204,6 +204,19 @@ def apply_ttk_styles(root, theme: Theme, fonts: Fonts) -> None:
         "Vertical.TScrollbar",
         background=[("active", theme.accent), ("pressed", theme.accent)],
     )
+    # Sliders match the palette instead of the system grey.
+    style.configure(
+        "Horizontal.TScale",
+        background=theme.accent,
+        troughcolor=theme.panel2,
+        bordercolor=theme.panel2,
+        lightcolor=theme.accent,
+        darkcolor=theme.accent,
+        gripcount=0,
+    )
+    style.map("Horizontal.TScale", background=[("active", theme.accent_soft)])
+    for orientation in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+        style.configure(orientation, lightcolor=theme.bg, darkcolor=theme.bg)
     style.configure(
         "Horizontal.TScrollbar",
         background=theme.border,

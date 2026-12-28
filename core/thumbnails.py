@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -38,10 +39,22 @@ def cache_path(photo: dict[str, Any], size: tuple[int, int] = DEFAULT_SIZE) -> P
 
 
 def _save_atomic(image: Image.Image, destination: Path, quality: int = 87) -> Path:
+    """Write a thumbnail through a temporary file that no other thread shares.
+
+    Two threads can request the same thumbnail (identical photos in two folders).
+    A shared temporary name made one thread's rename fail while the other was still
+    writing it, so each write now uses its own temporary name.
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_suffix(".tmp")
-    image.save(temporary, "JPEG", quality=quality, optimize=True)
-    os.replace(temporary, destination)
+    temporary = destination.with_name(f"{destination.stem}.{uuid.uuid4().hex}.tmp")
+    try:
+        image.save(temporary, "JPEG", quality=quality, optimize=True)
+        os.replace(temporary, destination)
+    except OSError:
+        # Another writer may have produced the same thumbnail first. Keep it if it exists.
+        temporary.unlink(missing_ok=True)
+        if not destination.exists():
+            raise
     return destination
 
 
