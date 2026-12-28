@@ -51,6 +51,7 @@ call :run_test test_scene || goto :error
 call :run_test test_face_release_gate || goto :error
 call :run_test test_migration_safety || goto :error
 call :run_test test_release_consistency || goto :error
+call :run_test test_media_formats || goto :error
 call :run_test test_models_offline || goto :error
 
 echo [DrishtiX] Reading version...

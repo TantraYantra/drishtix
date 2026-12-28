@@ -17,6 +17,7 @@ from typing import Any
 from PIL import Image, ImageOps
 
 from app_paths import THUMBNAILS_DIR, ensure_user_data
+from core import image_limits
 
 logger = logging.getLogger(__name__)
 
@@ -132,9 +133,15 @@ def ensure_thumbnail(
         return None
     try:
         with Image.open(source) as opened:
+            if image_limits.too_large(*opened.size):
+                logger.warning("No thumbnail for %s: %dx%d is above the decode limit", source, *opened.size)
+                return None
             image = fit_image(opened, size)
         return _save_atomic(image, destination)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        if image_limits.is_truncated_error(exc):
+            logger.warning("No thumbnail for %s: the file is incomplete", source)
+            return None
         logger.warning("Could not generate thumbnail for %s", source, exc_info=True)
         return None
 

@@ -25,7 +25,7 @@ from app_paths import (
     ensure_user_data,
     load_settings,
 )
-from core import recognition
+from core import image_limits, recognition
 from core.recognition import extract_faces
 from core import scene
 from core.scene import MODEL_ID as SCENE_MODEL_ID, SceneTagger
@@ -88,10 +88,18 @@ def _read_image(path: Path, raw: bytes | None = None) -> tuple[np.ndarray | None
     data = raw if raw is not None else path.read_bytes()
     try:
         with Image.open(io.BytesIO(data)) as opened:
+            if image_limits.too_large(*opened.size):
+                logger.warning("Skipping %s: %dx%d is above the decode limit", path, *opened.size)
+                return None, None
             upright = ImageOps.exif_transpose(opened).convert("RGB")
             rgb = np.asarray(upright)
         return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), upright
-    except Exception:
+    except Exception as exc:
+        if image_limits.is_truncated_error(exc):
+            # A partly written file. OpenCV would decode it with a grey, missing lower
+            # half, so it is rejected here instead of being indexed as a photo.
+            logger.warning("Skipping %s: the file is incomplete", path)
+            return None, None
         logger.debug("Pillow could not decode %s; trying OpenCV", path, exc_info=True)
     try:
         encoded = np.frombuffer(data, dtype=np.uint8)
