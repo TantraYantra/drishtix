@@ -456,7 +456,6 @@ class DrishtiXApp(tk.Tk):
         row.pack(fill="x")
 
         header = tk.Frame(row, bg=self.theme.bg)
-        header.pack(side="left", fill="x", expand=True)
         self.page_title = tk.Label(
             header,
             text="",
@@ -478,6 +477,9 @@ class DrishtiXApp(tk.Tk):
 
         actions = tk.Frame(row, bg=self.theme.bg)
         actions.pack(side="right")
+        # Pack the actions before the title so the buttons keep their width on narrow
+        # windows; the title block then takes the remaining space and may shrink.
+        header.pack(side="left", fill="x", expand=True)
         self.top_status = tk.Label(
             actions,
             text="●  READY",
@@ -955,7 +957,7 @@ class DrishtiXApp(tk.Tk):
             "Everything is indexed and searched on this device."
             if stats["photos"]
             else "Choose a folder and DrishtiX will index your photos and videos locally. "
-            "Face recognition is optional and never uploads your library."
+            "Face recognition is not in this release. Nothing from your library is uploaded."
         )
         tk.Label(
             hero_left,
@@ -2778,6 +2780,14 @@ class DrishtiXApp(tk.Tk):
             0.90,
             "Only used when automatic assignment is enabled. Keep this high until you trust the results.",
         )
+        if not recognition_module.face_recognition_allowed():
+            # The gate is closed in this build: show the values but do not let them be changed.
+            for widget in recognition_inner.winfo_children():
+                if isinstance(widget, tk.Checkbutton):
+                    widget.configure(state="disabled")
+                elif isinstance(widget, ttk.Scale):
+                    widget.state(["disabled"])
+
         tk.Label(
             recognition_inner,
             text="Similarity thresholds are model-dependent. Review suggestions visually; they are not identity verification.",
