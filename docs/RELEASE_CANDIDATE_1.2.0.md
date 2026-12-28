@@ -3,7 +3,94 @@
 Status: **not ready for public release.** See "Blockers". Nothing is published,
 tagged, merged or uploaded. The installer below is a local build only.
 
-## Candidate
+## Current candidate (supersedes the older records below)
+
+Built by `build_windows11.bat` run from `C:\`, from the clean commit `2c8c90e`.
+The build exited 0 and wrote `release/` artifacts plus a SHA-256 manifest.
+
+| Artifact | Bytes | SHA-256 |
+|---|---|---|
+| `DrishtiX-1.2.0-Setup.exe` | 89,252,913 | `C37F02096A8EBA3ACEEA99B3C45E994E51F8052BA8E04C56596E17778A8A32C8` |
+| `DrishtiX-1.2.0-windows11-x64.zip` | 137,388,004 | `C175CC2691F94C6319E8D6CC621B03284B052882556954FF8DE1493CCCA46F17` |
+| `DrishtiX-1.2.0-source.zip` | 1,624,393 | `2CB84DB1F3BACD66B6F792922A15E732AB5097DFC5751416529D9861B8E3A990` |
+
+The manifest is `release/DrishtiX-1.2.0-SHA256SUMS.txt`; its hashes were checked
+against the files. `release/` is not published. The published 1.1.0 files in
+`release/` (`DrishtiX-Setup.exe`, 88,018,749 bytes, and the 1.1.0 ZIPs) are unchanged.
+
+**The installer SHA-256 `9A66FFB9…` accepted earlier is superseded.** It came from
+commit `b195bf0`. Any test of that installer is not a test of this candidate.
+
+Commits since the face-recognition hold: `f16b3a5` (UI: header actions, recognition
+wording, closed gate), `003390a` (truncated and oversized images; format tests),
+`2c8c90e` (clean-machine procedure). The candidate is built from `2c8c90e`.
+
+## Official build from the clean commit (2c8c90e)
+
+| Stage | Result |
+|---|---|
+| Clean tree check (untracked and modified files refused) | pass |
+| Python 3.11.9 x64 venv; requirements and import check | pass |
+| smoke_test_database, test_matching, test_regressions, test_scanner, test_ui_smoke, test_analysis, test_viewer, test_scene | all pass |
+| test_face_release_gate (6), test_models_offline | all pass |
+| test_migration_safety (3), test_release_consistency (4) | all pass |
+| test_media_formats (8) | all pass |
+| PyInstaller onedir | completed |
+| Release ZIP and source ZIP (source includes docs, installer, licence files) | written |
+| Inno Setup 6.7.3 with `/DMyAppVersion=1.2.0` | completed |
+| SHA-256 manifest | written, hashes match |
+
+## Installed-exe tests on the final installer (scratch folders, not the real profile)
+
+| Test | Result |
+|---|---|
+| Silent install to a scratch folder with `/DIR` | exit 0 |
+| Install log: no download step | `DownloadTemporaryFile` count 0. The 84 lines naming `models\` are onnxruntime package folders, not downloads |
+| Migration: schema-3 library made by the 1.1.0 code, migrated by the installed exe | exit 0, schema 3 → 6 |
+| Data after migration (read-only check) | 2 photos, 1 labelled face kept, 1 favourite, Smart Search 'sunset' 1 hit, 1 backup. The script's own "schema before = 3" condition fails here because the exe had already migrated the file. The other conditions hold |
+| Fresh scan of 25 synthetic photos | exit 0; 25 seen, 0 errors, 0 tags, no face or scene model requests; frozen build; face and smart categories not allowed |
+| Developer switch `DRISHTIX_DEV_MODELS=1` on the installed exe | still not allowed; 0 face and 0 scene model requests; 25 seen |
+| Silent uninstall | exit 0; program folder removed; user data kept (database, backup) |
+
+Not verified here: a fresh Windows account or machine, SmartScreen behaviour on
+an unsigned installer, and display scaling at 125%, 150% or 200%.
+
+## UI verification at 1100×720, 1366×768 and 1920×1080 (from source)
+
+Main library, empty state, viewer, About, Settings and the other pages were
+captured at all three sizes (`scratchpad`, not the repository). Findings:
+
+- Fixed: at 1100 px the "Scan folder" button was clipped by the page title. The
+  actions are now packed first (`f16b3a5`). The cost is that a long page subtitle
+  is cut short at this width; that is a known trade-off.
+- Fixed: the dashboard said face recognition was optional; it now says it is not in
+  this release. Settings > Recognition shows the stored values, but the auto-assign
+  checkbox and threshold sliders are disabled while the gate is closed.
+- Not changed: the sidebar scrolls at 720 px to reach "Unassigned Faces" and "Match
+  Review". The mouse wheel works, but there is no visible scrollbar.
+- The viewer at 1366×768 was previously captured as 1×1 px because the window was not
+  yet mapped. Re-captured at all three sizes with a longer wait; it renders correctly.
+
+## Real-photo testing
+
+No personal photographs were used, per the rule on personal images (the Screenshots
+folder is excluded). `tests/test_media_formats.py` generates its own files. It
+covers JPEG, PNG (RGBA and palette), WebP, TIFF, BMP, a 3000×2000 JPEG, Unicode file
+names, exact duplicates, EXIF orientation (checked by where a marked band lands), a
+rescan that reindexes a changed file, search, and damaged files: zero-byte, random
+bytes, truncated and partly written.
+
+Findings from this testing, both fixed in `003390a`:
+
+- A truncated JPEG was indexed as a partial, grey-filled image. Pillow rejected it,
+  then the OpenCV fallback decoded what was there. Truncated files are now rejected
+  in the scanner and in thumbnail generation.
+- Images had no decode limit, so a crafted or very large file could exhaust memory.
+  Images above 150 million pixels are now skipped with a logged warning.
+
+Face recognition accuracy was not tested; face recognition is off in this release.
+
+## Candidate (earlier record, superseded)
 
 - Commit: `f99df0a` (feature/quality-duplicates-categories, 17 commits ahead of `main`).
 - Installer: `DrishtiX-Setup.exe`, 89,241,707 bytes,
@@ -91,14 +178,28 @@ not re-measured on the final build.
    shipped. The evidence and the decision are in
    `docs/FACE_RECOGNITION_LICENSING.md`. This is not legal advice. The owner
    must accept the decision before any release.
-2. **Clean-machine test.** Not done. Needs a clean Windows account or machine.
+2. **Clean-machine test.** Not done. Needs a clean Windows account or machine
+   (approval). The steps are in `docs/CLEAN_MACHINE_TEST.md`.
 3. **Display scaling.** Not varied. Needs approval to change system settings.
-4. **Real-photo tests.** None run. No real library is available that can be used.
-5. **Independent audit.** Covered in this record only partially. The network
-   surface (model downloads, user-triggered update check, external links) was
-   reviewed; a separate reviewer is still needed.
+4. **Real photos.** Not tested. Only generated images were used (see above).
+5. **Independent audit.** Partly done. Fixed: migration without a backup, backup
+   name collision, installer version, truncated and oversized images. Not fixed,
+   open residual risks:
+   - Thumbnail cache: a cached file is returned if non-empty, without validation.
+     A corrupt cache file would show broken.
+   - Shutdown: the app waits at most 10 s for a running background task, then
+     exits. A daemon thread can be cut mid-write (the database transaction is safe).
+   - A crash can leave `.tmp` thumbnail files behind.
+   - The migration DDL is not one transaction. Each step is guarded, so a re-run is safe.
+   - The installer's CloseApplications may send a close to a running scan.
+   - Logs contain full file paths (local only).
+   - `tests/test_scanner.py:85`: unused variable (pyflakes; present before this work).
+   A separate reviewer is still needed.
 6. **PR #1** points at an older branch head (`bba4914`). It needs its head moved
    to this candidate, and then approval to merge.
+7. **Live website and published 1.1.0.** Both still advertise face detection and
+   recognition, and the 1.1.0 installer downloads the models. Owner decision needed.
+   Not changed here.
 
 ## Approvals needed
 
