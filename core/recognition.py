@@ -6,6 +6,7 @@ All inference is local; model files are downloaded on first use.
 """
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -22,9 +23,53 @@ os.environ["UNIFACE_CACHE_DIR"] = str(_model_cache)
 
 import numpy as np
 
+# The two models DrishtiX uses, pinned to the same GitHub release assets and
+# SHA-256 hashes as the installer. UniFace would otherwise fall back to a Hugging
+# Face mirror when a file is missing; DrishtiX fetches only from these URLs.
+_PINNED_MODELS = (
+    (
+        "retinaface_mnet_v2.onnx",
+        "https://github.com/yakhyo/uniface/releases/download/weights/retinaface_mv2.onnx",
+        "3ca44c045651cabeed1193a1fae8946ad1f3a55da8fa74b341feab5a8319f757",
+    ),
+    (
+        "adaface_ir_18.onnx",
+        "https://github.com/yakhyo/adaface-onnx/releases/download/weights/adaface_ir_18.onnx",
+        "6b6a35772fb636cdd4fa86520c1a259d0c41472a76f70f802b351837a00d9870",
+    ),
+)
+
+
+def ensure_local_models(fetch=None) -> None:
+    """Make sure both model files exist locally and match their pinned hashes.
+
+    Downloads only from the URLs in _PINNED_MODELS. A missing or corrupted file is
+    replaced atomically. Failure raises RuntimeError and never contacts another host.
+    ``fetch`` is injectable for tests; it defaults to UniFace's verified downloader.
+    """
+    from uniface.model_store import download_file, verify_file_hash
+
+    fetch = fetch or download_file
+    for name, url, sha256 in _PINNED_MODELS:
+        destination = _model_cache / name
+        if destination.exists():
+            if verify_file_hash(str(destination), sha256):
+                continue
+            logger.warning("Model %s failed its hash check; downloading it again", name)
+            destination.unlink()
+        try:
+            fetch(url, str(destination), expected_hash=sha256, timeout=60, max_retries=3)
+        except ConnectionError as exc:
+            raise RuntimeError(
+                f"The face model {name} is missing and could not be downloaded from "
+                f"GitHub. Check your internet connection and try again. Details: {exc}"
+            ) from exc
+
+
 _DETECTOR = None
 _RECOGNIZER = None
 _INIT_ERROR = None
+logger = logging.getLogger("drishtix.recognition")
 
 
 def get_engine():
@@ -35,6 +80,7 @@ def get_engine():
     if _INIT_ERROR:
         raise RuntimeError(_INIT_ERROR)
     try:
+        ensure_local_models()
         from uniface.detection import RetinaFace
         from uniface.recognition import AdaFace
         _DETECTOR = RetinaFace(providers=["CPUExecutionProvider"])
