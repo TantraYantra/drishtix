@@ -84,10 +84,13 @@ not re-measured on the final build.
 
 ## Blockers
 
-1. **Face-model licensing.** RetinaFace and AdaFace are shipped and downloaded
-   in the public build. Their training data (WIDER FACE, WebFace) is limited to
-   non-commercial research according to NOTICE. The About dialog shows both as
-   MIT with no mention of that. Needs a legal decision or a replacement.
+1. **Face-model licensing: resolved by holding face recognition out of this
+   release.** RetinaFace and AdaFace are no longer downloaded, loaded or run by
+   the public build, and the installer downloads nothing. No replacement has
+   verified rights for both its weights and its training data, so none is
+   shipped. The evidence and the decision are in
+   `docs/FACE_RECOGNITION_LICENSING.md`. This is not legal advice. The owner
+   must accept the decision before any release.
 2. **Clean-machine test.** Not done. Needs a clean Windows account or machine.
 3. **Display scaling.** Not varied. Needs approval to change system settings.
 4. **Real-photo tests.** None run. No real library is available that can be used.
@@ -99,6 +102,6 @@ not re-measured on the final build.
 
 ## Approvals needed
 
-- Decision on the face-model licence (blocker 1).
+- Acceptance of the face-recognition-off decision for the public build (blocker 1).
 - Approval for a clean Windows account or machine test (blocker 2).
 - Approval to change Windows display scaling for a test (blocker 3).
