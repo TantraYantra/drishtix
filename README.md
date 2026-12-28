@@ -1,4 +1,4 @@
-# DrishtiX 1.1.0
+# DrishtiX 1.2.0
 
 **Your Photos. Your People. Your Memories.**
 
@@ -24,7 +24,7 @@ One file installs everything. Setup also downloads the two AI models (about
 104 MB) and verifies their checksums, so the first face scan works immediately.
 Photos are indexed from folders you already have; nothing is uploaded.
 
-> Windows SmartScreen may warn because the 1.1.0 installer is not code-signed
+> Windows SmartScreen may warn because the 1.2.0 installer is not code-signed
 > yet. Choose **More info → Run anyway** to continue. Every release also ships
 > `SHA256SUMS.txt` for verification.
 
@@ -49,6 +49,9 @@ download.
 - **Albums** with create, rename, delete, add/remove items, and cover selection.
   Deleting an album never deletes source media.
 - **Other Photos** for images where no face was detected.
+- **Photo viewer.** Previous and next through the photos of the grid you opened
+  (Left/Right, Home/End). Zoom with + / - / 0 and drag to pan. F11 toggles full
+  screen. F1 or Ctrl+/ lists every shortcut.
 - **Clean-up** (new): duplicate review and quality suggestions. Exact copies are
   found by file hash; visually similar photos by a 64-bit difference hash. Blurry,
   very dark, overexposed and low-resolution photos are listed with the reason.
@@ -85,7 +88,7 @@ download.
 ## Platform and requirements
 
 - **Windows 11 x64** is the supported release target. Windows 10 22H2 may work
-  but is not supported for 1.1.0.
+  but is not supported for 1.2.0.
 - **Python 3.11.x 64-bit** is required for source runs and release builds.
   The release was built and tested with **Python 3.11.9**.
 - The installer downloads the RetinaFace and AdaFace model weights (about
@@ -122,7 +125,7 @@ The first AI initialization downloads the models into:
 
 ## Tests
 
-The repository includes five isolated test scripts. They use temporary
+The repository includes isolated test scripts. They use temporary
 databases and a temporary `LOCALAPPDATA`; they do not modify a real user
 library.
 
@@ -132,6 +135,14 @@ python tests\test_scanner.py
 python tests\test_matching.py
 python tests\test_regressions.py
 python tests\test_ui_smoke.py
+python tests\test_analysis.py
+python tests\test_viewer.py
+```
+
+A synthetic large-library timing run is separate and is not a pass/fail test:
+
+```bat
+python tests\benchmark_large_library.py 2000
 ```
 
 - `smoke_test_database.py` covers persistence, schema migration, cascades,
@@ -143,6 +154,10 @@ python tests\test_ui_smoke.py
 - `test_regressions.py` covers label preservation during a failed face rebuild,
   the Smart Search upgrade, log routing, version comparison and the update-check
   states, and checks that module names used at runtime are imported.
+- `test_analysis.py` covers the Clean-up measurements (duplicates, blur,
+  exposure, low resolution, scene hints) and schema v5.
+- `test_viewer.py` covers previous/next, zoom, full screen and the missing-file path
+  in the real photo viewer.
 - `test_ui_smoke.py` builds the full Tk interface, visits every page, and checks
   that the All Photos grid renders and thumbnails load. It requires a desktop
   session.
@@ -176,15 +191,15 @@ The script:
 5. Runs the three isolated test scripts.
 6. Cleans `build` and `dist\DrishtiX`.
 7. Builds the PyInstaller one-folder application.
-8. Creates `release\DrishtiX-1.1.0-windows11-x64.zip`.
+8. Creates `release\DrishtiX-1.2.0-windows11-x64.zip`.
 
 ### Outputs
 
 ```text
 dist\DrishtiX\DrishtiX.exe
-release\DrishtiX-1.1.0-windows11-x64.zip
+release\DrishtiX-1.2.0-windows11-x64.zip
 release\DrishtiX-Setup.exe              (after compiling the installer)
-release\DrishtiX-1.1.0-source.zip       (after package_source.bat)
+release\DrishtiX-1.2.0-source.zip       (after package_source.bat)
 ```
 
 Compile the single-file installer after the app build:
@@ -306,8 +321,9 @@ searchable. A backup is written first, as for every schema change.
 - Video playback depends on the codecs available in the bundled OpenCV build.
   Indexing and first-frame thumbnails may still work when playback does not.
 - Trash is a reversible in-app state and does not remove files from disk.
-- DrishtiX 1.1.0 does not edit images, create memory movies, detect duplicates,
-  or provide cloud sync.
+- DrishtiX 1.2.0 does not edit images, create memory movies, or provide cloud
+  sync. Duplicate and quality suggestions are measurements for review only;
+  nothing is deleted or moved.
 - The executable is not code-signed. Windows SmartScreen may show a warning on
   first launch until a signed installer is produced.
 
@@ -353,7 +369,7 @@ DrishtiX.spec         PyInstaller one-folder build definition
 build_windows11.bat     clean build + tests + release ZIP
 package_source.bat      clean source ZIP
 version_info.txt        Windows executable version metadata
-VERSION                 application version (1.1.0)
+VERSION                 application version (1.2.0)
 ```
 
 ---

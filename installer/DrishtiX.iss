@@ -8,7 +8,7 @@
 ;   * never touch %LOCALAPPDATA%\TantraYantra\DrishtiX on install or uninstall.
 
 #define MyAppName "DrishtiX"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "TantraYantra"
 #define MyAppURL "https://tantrayantra.github.io/tantrayantra-website/"
 #define MyAppExeName "DrishtiX.exe"
@@ -34,7 +34,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-VersionInfoVersion=1.1.0.0
+VersionInfoVersion=1.2.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}

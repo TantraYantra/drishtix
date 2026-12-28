@@ -4,10 +4,15 @@ All notable changes to DrishtiX are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
-## [Unreleased]
+## [1.2.0] - release candidate, not yet published
 
 ### Added
 
+- **Photo viewer navigation.** Left and Right (and Previous/Next buttons) step
+  through the photos of the grid you opened; Home and End jump to the ends.
+  + / - / 0 zoom up to 8x, double-click resets, drag pans when zoomed. F11
+  toggles full screen; Esc leaves full screen, then closes.
+- **Keyboard shortcut list** on F1 or Ctrl+/, built from the real bindings.
 - **Clean-up page.** Duplicate review (exact copies by file hash, visually
   similar photos by a difference hash), and suggestions for possibly blurry,
   very dark, overexposed and low-resolution photos, plus screenshot and document
@@ -23,6 +28,9 @@ semantic versioning.
   never shown. Rescanning unchanged files still skips them.
 
 ### Fixed
+
+- Silent installs (`/VERYSILENT`) failed with a null-pointer error before any
+  file was installed. Fixed in the installer script.
 
 - **Face rebuild could delete confirmed labels.** If a video triggered a face
   model error, the rebuild then deleted the face rows of later photos without

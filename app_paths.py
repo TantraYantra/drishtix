@@ -21,7 +21,7 @@ from typing import Any
 
 APP_NAME = "DrishtiX"
 COMPANY_NAME = "TantraYantra"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 APP_TAGLINE = "Your Photos. Your People. Your Memories."
 
 # The product shipped as "PeopleLens" up to 1.0.0. Its profile is copied once,
