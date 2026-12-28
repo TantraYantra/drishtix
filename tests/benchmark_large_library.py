@@ -1,12 +1,15 @@
 """Synthetic large-library benchmark (not part of the regression suite).
 
     python tests/benchmark_large_library.py 2000
+    python tests/benchmark_large_library.py 200 --size 4032x3024 --smart on
+    python tests/benchmark_large_library.py 200 --size 4032x3024 --smart off
 
 Generates N synthetic JPEGs in a temporary folder, then measures the scan,
 classical analysis, duplicate grouping and full library query on this PC.
-Face detection is stubbed out: no AI model is loaded, so the figures cover the
-file, decode, hash and database pipeline only. Results are printed, not
-asserted, and nothing outside the temporary folder is touched.
+Face detection is stubbed out. ``--smart on`` runs the real smart-category
+classifier (downloaded once from its pinned URL), so the difference between the
+two settings is the tagging cost. Results are printed, not asserted, and nothing
+outside the temporary folder is touched.
 """
 from __future__ import annotations
 
@@ -56,10 +59,16 @@ def peak_working_set_mb() -> float:
     return counters.PeakWorkingSetSize / (1024 * 1024)
 
 
-def make_library(folder: Path, count: int) -> None:
+def make_library(folder: Path, count: int, size: tuple[int, int] = (1024, 768)) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(7)
-    base = rng.integers(0, 255, (768, 1024, 3), dtype=np.uint8)
+    width, height = size
+    # A smooth gradient with light noise compresses like a real photograph, unlike
+    # pure noise, so file sizes and decode costs are closer to a camera library.
+    ramp = np.linspace(0, 255, width, dtype=np.float32)[None, :, None]
+    shade = np.linspace(40, 200, height, dtype=np.float32)[:, None, None]
+    noise = rng.integers(-12, 13, (height, width, 3)).astype(np.float32)
+    base = np.clip(ramp * 0.5 + shade * 0.5 + noise, 0, 255).astype(np.uint8)
     for index in range(count):
         # Every 10th photo repeats an earlier base image with a small change, so the
         # perceptual grouping has real work to do.
@@ -75,15 +84,40 @@ def make_library(folder: Path, count: int) -> None:
         image.save(folder / f"photo_{index:06d}.jpg", quality=85)
 
 
+def _arguments() -> tuple[int, tuple[int, int], bool]:
+    args = sys.argv[1:]
+    count = 2000
+    size = (1024, 768)
+    smart = False
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--size":
+            width, height = args[index + 1].lower().split("x")
+            size = (int(width), int(height))
+            index += 2
+            continue
+        if arg == "--smart":
+            smart = args[index + 1].lower() == "on"
+            index += 2
+            continue
+        count = int(arg)
+        index += 1
+    return count, size, smart
+
+
 def main() -> None:
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
+    count, size, smart = _arguments()
     library = TEMP_ROOT / "library"
     started = time.perf_counter()
-    make_library(library, count)
-    print(f"generated {count} synthetic 1024x768 JPEGs in {time.perf_counter() - started:.1f} s (not timed)")
+    make_library(library, count, size)
+    print(f"generated {count} synthetic {size[0]}x{size[1]} JPEGs in {time.perf_counter() - started:.1f} s (not timed)")
+    print(f"smart categories: {'on' if smart else 'off'}")
     db.init_db()
 
-    with mock.patch.object(scanner, "extract_faces", lambda image: []):
+    settings = {"smart_categories": smart}
+    with mock.patch.object(scanner, "extract_faces", lambda image: []), \
+            mock.patch.object(scanner, "_settings", lambda: settings):
         started, cpu = time.perf_counter(), time.process_time()
         first = scanner.scan_folder(library, lambda *a: None, lambda: False)
         scan_s = time.perf_counter() - started

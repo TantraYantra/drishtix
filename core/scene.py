@@ -110,6 +110,11 @@ def preprocess(image: Image.Image) -> np.ndarray:
     """Resize, centre-crop and normalise one photo as the model expects (NCHW float32)."""
     rgb = image.convert("RGB")
     width, height = rgb.size
+    # A box reduction by an integer factor first keeps a 12 MP frame cheap to resize.
+    factor = min(width, height) // RESIZE_SHORT_SIDE
+    if factor > 1:
+        rgb = rgb.reduce(factor)
+        width, height = rgb.size
     scale = RESIZE_SHORT_SIDE / min(width, height)
     rgb = rgb.resize(
         (max(RESIZE_SHORT_SIDE, round(width * scale)), max(RESIZE_SHORT_SIDE, round(height * scale))),
@@ -189,7 +194,10 @@ class SceneTagger:
         import onnxruntime as ort
 
         path = ensure_model()
-        self._session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        # Two threads keep the classifier cheap and leave the window responsive during a scan.
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        self._session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
         self._input_name = self._session.get_inputs()[0].name
 
     def tags_for(self, image: Image.Image) -> dict[str, float]:
