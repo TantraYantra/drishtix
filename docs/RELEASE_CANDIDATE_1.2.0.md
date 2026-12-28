@@ -3,6 +3,37 @@
 Status: **not ready for public release.** See "Blockers". Nothing is published,
 tagged, merged or uploaded. The installer below is a local build only.
 
+## Independent review of 9f1cfc8, and what was done about each finding
+
+A reviewer with no access to the earlier audit notes read the diff against `main`
+from a read-only export of `9f1cfc8`. It traced each finding through the code. Its
+findings were checked again before any change.
+
+| # | Sev. | Finding (file) | Disposition |
+|---|---|---|---|
+| 1 | High | Legacy PeopleLens migration copied `-wal` but renamed only the database, so unflushed rows were lost and the library was marked migrated (`app_paths.py`) | **Fixed** in `ba5b57d`. Consolidated with SQLite's backup API, integrity-checked, then moved into place. Regression test fails with the old behaviour. |
+| 2 | Medium | Batch does not group writes: each call commits (`database/db.py`, `core/scanner.py`) | **Comments corrected; behaviour not changed.** Real batching holds the write lock through a scan, so UI writes (for example favourites) would fail after the 8 s busy timeout. Needs a design change (write queue). Open. |
+| 3 | Medium | Reindex deleted a confirmed label when the detector found no matching face (`core/scanner.py`) | **Fixed** in `ba5b57d`. Matches are decided before deletion; a photo with an unmatched label keeps its faces. Three regression tests. Reachable only when recognition is re-enabled. |
+| 4 | Medium | CI test job omitted five suites (`.github/workflows/build.yml`) | **Fixed** in `ba5b57d`. The five suites and their pyflakes coverage are now in CI. |
+| 5 | Medium | Cleanup page computes duplicate groups on the UI thread; identical images make the pair loop quadratic (`ui/app.py`) | **Open.** Needs measurement with a large identical-image library, then a background task or bucket cap. |
+| 6 | Medium | Photo row committed before face work; a cancel leaves no faces for a changed file (`core/scanner.py`) | **Open.** Only affects recognition when re-enabled; faces are not extracted in this build. |
+| 7 | Low | Viewer decodes the full original on each step with no size check (`ui/app.py`) | **Open.** |
+| 8 | Low | Closing waits up to 10 s on the UI thread for a background task (`ui/app.py`) | **Open.** |
+| 9 | Low | Scan setup runs outside the try/finally, so an error leaves the history row unfinished (`core/scanner.py`) | **Open.** |
+| 10 | Low | Under the gate, a changed photo with existing faces is categorised "No-face image" | **Open.** `classify_photo` is called with a fixed face count of 0 in every build, so the category does not use faces at all. Pre-existing. |
+| 11 | Low | CI writes `SHA256SUMS.txt` (lowercase, no source ZIP) while `write_manifest.ps1` writes `DrishtiX-<v>-SHA256SUMS.txt`; the CI publish step runs on `v*` tags | **Open.** Do not tag until the two checksum paths are aligned. |
+| 12 | Low | `DRISHTIX_ALLOW_DIRTY=1` lets untracked files into the source ZIP (`package_source.ps1`) | **Open.** A development flag only; the official build refuses a dirty tree. |
+| 13 | Low | Importing `core.recognition` created the real model folder (`core/recognition.py`) | **Fixed** in `ba5b57d`. The folder is created when models are fetched. Test added. |
+| 14 | Low | `1.2.0-rc1` failed to parse, so the update check reported an error (`app_paths.py`) | **Fixed** in `ba5b57d`. Suffix ignored for comparison. Test added. |
+| 15 | Nit | `purge_stale_thumbnails` was never called (`database/db.py`) | **Fixed** in `ba5b57d`: removed with its two unused imports. |
+| 16 | Suspected | The build may bundle model weights | **Checked in the build output.** Only three onnxruntime demo files (`datasets/*.onnx`) are present; no face or scene model weights. Re-check on the final build. |
+
+Also suspected, not verified: `cv2.VideoCapture` with a non-ASCII path on Windows
+(`core/scanner.py` `_video_metadata`, `ui/app.py` `_open_video`). Not tested here.
+
+The open items do not block the current branch, but several block a public release
+(items 5, 11 and the batching design in item 2 are the most important).
+
 ## Current candidate (supersedes the older records below)
 
 Built by `build_windows11.bat` run from `C:\`, from the clean commit `2c8c90e`.
