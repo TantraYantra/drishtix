@@ -169,6 +169,7 @@ def main() -> None:
             app.show_unassigned,
             app.show_review,
             app.show_other_photos,
+            app.show_cleanup,
             app.show_history,
             app.show_signature if hasattr(app, "show_signature") else None,
             app.show_settings,

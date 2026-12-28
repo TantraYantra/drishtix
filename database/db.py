@@ -21,7 +21,7 @@ from app_paths import (
     ensure_user_data,
 )
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 logger = logging.getLogger(__name__)
 
 # Keep DB_PATH as a module-level variable so isolated tests can override it.
@@ -187,6 +187,12 @@ def init_db() -> None:
             "media_type": "TEXT NOT NULL DEFAULT 'image'",
             "duration": "REAL",
             "thumbnail_path": "TEXT",
+            "dhash": "TEXT",
+            "blur_variance": "REAL",
+            "mean_luma": "REAL",
+            "quality_flags": "TEXT",
+            "scene_hint": "TEXT",
+            "analysed_at": "TEXT",
         }
         for name, declaration in migrations.items():
             if name not in cols:
@@ -201,6 +207,7 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_photos_media ON photos(media_type);
             CREATE INDEX IF NOT EXISTS idx_photos_scanned ON photos(scanned_at);
             CREATE INDEX IF NOT EXISTS idx_photos_deleted ON photos(deleted_at);
+            CREATE INDEX IF NOT EXISTS idx_photos_dhash ON photos(dhash);
             """
         )
         # Full-text search virtual table for fast Smart Search queries.
@@ -1203,3 +1210,98 @@ def smart_search(query: str) -> list[dict[str, Any]]:
             if matched:
                 output.append(item)
         return output
+
+
+# --------------------------------------------------------------- analysis (v5)
+
+def photos_needing_analysis(limit: int | None = None) -> list[dict[str, Any]]:
+    """Indexed media that has not been analysed yet (images only; videos are skipped)."""
+    sql = (
+        "SELECT id, path, media_type, width, height FROM photos "
+        "WHERE analysed_at IS NULL AND COALESCE(media_type,'image')='image' "
+        "ORDER BY id"
+    )
+    params: tuple = ()
+    if limit:
+        sql += " LIMIT ?"
+        params = (int(limit),)
+    with connect() as con:
+        return [dict(row) for row in con.execute(sql, params).fetchall()]
+
+
+def save_analysis(photo_id: int, values: dict[str, Any]) -> None:
+    """Store measurements. ``scene_hint`` also updates the library category when it is safe."""
+    with connect() as con:
+        con.execute(
+            """
+            UPDATE photos SET dhash=?, blur_variance=?, mean_luma=?, quality_flags=?,
+                   scene_hint=?, analysed_at=?
+            WHERE id=?
+            """,
+            (
+                values.get("dhash"),
+                values.get("blur_variance"),
+                values.get("mean_luma"),
+                ",".join(values.get("flags", [])),
+                values.get("scene_hint"),
+                datetime.now().isoformat(timespec="seconds"),
+                photo_id,
+            ),
+        )
+        if values.get("scene_hint") in ("Screenshot", "Document"):
+            con.execute(
+                "UPDATE photos SET category=? WHERE id=? AND category IN "
+                "('Unclassified','No-face image','Screenshot')",
+                (values["scene_hint"], photo_id),
+            )
+
+
+def analysis_hashes() -> dict[int, str]:
+    """Difference hashes for visible images, keyed by photo id."""
+    with connect() as con:
+        return {
+            int(row["id"]): row["dhash"]
+            for row in con.execute(
+                "SELECT id, dhash FROM photos WHERE dhash IS NOT NULL "
+                "AND deleted_at IS NULL AND is_archived=0"
+            ).fetchall()
+        }
+
+
+def photos_with_flag(flag: str) -> list[dict[str, Any]]:
+    """Visible photos carrying one quality flag (suggestions for review, never deletion)."""
+    with connect() as con:
+        return [
+            dict(row)
+            for row in con.execute(
+                "SELECT * FROM photos WHERE deleted_at IS NULL AND is_archived=0 "
+                "AND (',' || COALESCE(quality_flags,'') || ',') LIKE ? ORDER BY date_taken DESC, id DESC",
+                (f"%,{flag},%",),
+            ).fetchall()
+        ]
+
+
+def photos_by_ids_ordered(ids: Iterable[int]) -> list[dict[str, Any]]:
+    ids = [int(i) for i in ids]
+    if not ids:
+        return []
+    placeholders = ",".join("?" for _ in ids)
+    with connect() as con:
+        rows = {
+            int(row["id"]): dict(row)
+            for row in con.execute(f"SELECT * FROM photos WHERE id IN ({placeholders})", ids).fetchall()
+        }
+    return [rows[i] for i in ids if i in rows]
+
+
+def photos_with_scene(scene_name: str) -> list[dict[str, Any]]:
+    """Visible photos with a scene hint (for example 'Screenshot' or 'Document')."""
+    with connect() as con:
+        return [
+            dict(row)
+            for row in con.execute(
+                "SELECT * FROM photos WHERE deleted_at IS NULL AND is_archived=0 "
+                "AND scene_hint=? ORDER BY date_taken DESC, id DESC LIMIT 2000",
+                (scene_name,),
+            ).fetchall()
+        ]

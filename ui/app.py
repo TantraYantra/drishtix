@@ -34,6 +34,9 @@ from app_paths import (
     windows_prefers_light_theme,
     check_for_update,
 )
+from core import analysis
+from core import library_analysis
+from core.library_analysis import analyse_library
 from core.matching import match_person_across_library
 from core.scanner import reindex_existing, scan_folder
 from core.thumbnails import crop_face
@@ -369,6 +372,7 @@ class DrishtiXApp(tk.Tk):
                 [
                     ("Smart Search", "\uE721", self.show_smart_search),
                     ("Other Photos", "\uE8B9", self.show_other_photos),
+                    ("Clean-up", "\uE9D9", self.show_cleanup),
                     ("Scan History", "\uE81C", self.show_history),
                 ],
             ),
@@ -747,6 +751,8 @@ class DrishtiXApp(tk.Tk):
         self._refresh_current_page(scan_result=result if kind == "scan" else None)
         if kind == "scan":
             self._show_scan_summary(result)
+        elif kind == "analyse":
+            self._show_analysis_summary(result)
         else:
             self._show_reindex_summary(result)
 
@@ -867,6 +873,8 @@ class DrishtiXApp(tk.Tk):
             self.show_trash()
         elif page == "Other Photos":
             self.show_other_photos()
+        elif page == "Clean-up":
+            self.show_cleanup()
         elif page == "People":
             self.show_people()
         elif page == "Unassigned Faces":
@@ -2444,6 +2452,103 @@ class DrishtiXApp(tk.Tk):
         messagebox.showinfo("Person created", "\n".join(lines))
 
     # ------------------------------------------------------------ other photos
+
+    # ------------------------------------------------------------- clean-up
+
+    CLEANUP_SECTION_LIMIT = 300
+
+    def _start_analysis(self) -> None:
+        if self._task_active:
+            messagebox.showinfo("Please wait", "Another library task is already running.")
+            return
+        self._begin_task(
+            "analyse",
+            "Analysing photos for duplicates and quality",
+            lambda progress, cancel: analyse_library(progress, cancel),
+        )
+
+    def _show_analysis_summary(self, result: dict[str, Any]) -> None:
+        messagebox.showinfo(
+            "Analysis finished",
+            f"Photos analysed: {result.get('seen', 0):,}\n"
+            f"Photos with a quality suggestion: {result.get('flagged', 0):,}\n"
+            f"Errors: {result.get('errors', 0):,}"
+            + ("\n\nAnalysis was cancelled; run it again to finish." if result.get("status") == "cancelled" else ""),
+        )
+        if self._current_page == "Clean-up":
+            self.show_cleanup()
+
+    def _cleanup_heading(self, text: str, note: str = "") -> None:
+        tk.Label(
+            self.content, text=text, bg=self.theme.bg, fg=self.theme.text,
+            font=self.fonts.display(12, "bold"), anchor="w",
+        ).pack(anchor="w", pady=(18, 0))
+        if note:
+            tk.Label(
+                self.content, text=note, bg=self.theme.bg, fg=self.theme.muted,
+                font=self.fonts.text(9), wraplength=900, justify="left", anchor="w",
+            ).pack(anchor="w", pady=(2, 8))
+
+    def show_cleanup(self) -> None:
+        self.clear(
+            "Clean-up",
+            "Suggestions only. Nothing on this page is deleted, moved or changed.",
+        )
+        header = tk.Frame(self.content, bg=self.theme.bg)
+        header.pack(fill="x", pady=(0, 6))
+        make_button(
+            header, "Analyse library", self._start_analysis, self.theme, self.fonts, "primary"
+        ).pack(side="left")
+        tk.Label(
+            header,
+            text="Runs on this PC using classical image measurements. It loads no model "
+                 "and sends nothing anywhere. Re-run after new scans.",
+            bg=self.theme.bg, fg=self.theme.muted, font=self.fonts.text(9),
+            wraplength=640, justify="left",
+        ).pack(side="left", padx=(14, 0))
+
+        groups = library_analysis.duplicate_groups()
+        exact, similar = groups["exact"], groups["similar"]
+        self._cleanup_heading(
+            f"Duplicates  ·  {len(exact)} exact, {len(similar)} visually similar",
+            "Exact copies have identical bytes. Visually similar photos look alike after resizing "
+            "or re-saving. Compare them in the viewer, then remove the extras yourself in your file manager.",
+        )
+        if not exact and not similar:
+            tk.Label(self.content, text="No duplicate groups found. Run Analyse library to check for similar photos.",
+                     bg=self.theme.bg, fg=self.theme.muted, font=self.fonts.text(9), anchor="w").pack(anchor="w")
+        for label, collection in (("Exact copy", exact), ("Similar", similar)):
+            for group in collection[: self.CLEANUP_SECTION_LIMIT // 10]:
+                tk.Label(
+                    self.content, text=f"{label} group · {len(group)} photos", bg=self.theme.bg,
+                    fg=self.theme.cyan, font=self.fonts.text(9, "bold"), anchor="w",
+                ).pack(anchor="w", pady=(10, 2))
+                rows = group
+                PhotoGrid(self.content, self, rows, on_open=self.open_photo).pack(fill="x")
+
+        for flag, title, note in (
+            (analysis.FLAG_BLURRY, "Possibly blurry",
+             "Low edge detail. Some deliberate bokeh or night shots look blurry to this check."),
+            (analysis.FLAG_DARK, "Very dark",
+             "Average brightness is very low. A silhouette or night shot can be intentional."),
+            (analysis.FLAG_OVEREXPOSED, "Overexposed",
+             "Average brightness is very high. Bright scenes can also be intentional."),
+            (analysis.FLAG_LOW_RES, "Low resolution",
+             "Shorter side is under 480 px. Fine for messages, weak for prints."),
+        ):
+            rows = db.photos_with_flag(flag)
+            self._cleanup_heading(f"{title}  ·  {len(rows):,}", note)
+            if rows:
+                PhotoGrid(self.content, self, rows[: self.CLEANUP_SECTION_LIMIT], on_open=self.open_photo).pack(fill="x")
+
+        for scene_name in ("Screenshot", "Document"):
+            rows = db.photos_with_scene(scene_name)
+            self._cleanup_heading(
+                f"{scene_name}s  ·  {len(rows):,}",
+                "Detected from the file name, screen shape, or a near-white page. Verify before relying on it.",
+            )
+            if rows:
+                PhotoGrid(self.content, self, rows[: self.CLEANUP_SECTION_LIMIT], on_open=self.open_photo).pack(fill="x")
 
     def show_other_photos(self) -> None:
         self.clear(
