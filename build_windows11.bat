@@ -49,6 +49,8 @@ call :run_test test_analysis || goto :error
 call :run_test test_viewer || goto :error
 call :run_test test_scene || goto :error
 call :run_test test_face_release_gate || goto :error
+call :run_test test_migration_safety || goto :error
+call :run_test test_release_consistency || goto :error
 call :run_test test_models_offline || goto :error
 
 echo [DrishtiX] Reading version...
@@ -77,7 +79,7 @@ echo [DrishtiX] Building installer...
 set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if not exist "%ISCC%" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if not exist "%ISCC%" (echo Inno Setup 6 ISCC.exe not found & goto :error)
-"%ISCC%" "/F%ROOT%\release\DrishtiX-%APPVER%-Setup" "%ROOT%\installer\DrishtiX.iss" || goto :error
+"%ISCC%" "/DMyAppVersion=%APPVER%" "/O%ROOT%\release" "/FDrishtiX-%APPVER%-Setup" "%ROOT%\installer\DrishtiX.iss" || goto :error
 if not exist "%ROOT%\release\DrishtiX-%APPVER%-Setup.exe" (echo Installer was not written & goto :error)
 
 echo [DrishtiX] Writing SHA-256 manifest...

@@ -115,6 +115,12 @@ def _backup_database() -> Path | None:
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     destination = BACKUPS_DIR / f"drishtix-{stamp}.db"
+    # Two backups in the same second must not share a name: a second backup would
+    # overwrite the first, and the cleanup below would then delete it.
+    counter = 1
+    while destination.exists():
+        destination = BACKUPS_DIR / f"drishtix-{stamp}-{counter}.db"
+        counter += 1
     try:
         source = sqlite3.connect(str(path), timeout=15)
         target = sqlite3.connect(str(destination))
@@ -159,8 +165,14 @@ def init_db() -> None:
             raise
     if existing and version < SCHEMA_VERSION:
         backup = _backup_database()
-        if backup:
-            logger.info("Database backup written to %s", backup)
+        if backup is None:
+            # Never migrate without a restore point. The library is left unchanged.
+            raise RuntimeError(
+                "DrishtiX could not create a backup of your library before upgrading it, "
+                "so the upgrade was stopped and nothing was changed. Check that "
+                f"{BACKUPS_DIR} is writable and free space is available, then start again."
+            )
+        logger.info("Database backup written to %s", backup)
 
     with connect() as con:
         try:

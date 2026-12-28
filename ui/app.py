@@ -201,8 +201,8 @@ class DrishtiXApp(tk.Tk):
                 "The local library database could not be opened.\n\n"
                 f"Location:\n{db.DB_PATH}\n\n"
                 f"Details: {exc}\n\n"
-                "Your original photos were not modified. A safety backup is kept in\n"
-                f"{USER_DATA_DIR / 'backups'}.",
+                "Your original photos were not modified. Any safety backup that was made is\n"
+                f"kept in {USER_DATA_DIR / 'backups'}.",
             )
             raise
 

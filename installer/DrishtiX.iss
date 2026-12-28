@@ -8,7 +8,11 @@
 ;   * never touch %LOCALAPPDATA%\TantraYantra\DrishtiX on install or uninstall.
 
 #define MyAppName "DrishtiX"
-#define MyAppVersion "1.2.0"
+; The build passes /DMyAppVersion from the VERSION file. The default keeps a manual
+; compile working and must match VERSION (tests/test_release_consistency.py checks it).
+#ifndef MyAppVersion
+  #define MyAppVersion "1.2.0"
+#endif
 #define MyAppPublisher "TantraYantra"
 #define MyAppURL "https://tantrayantra.github.io/tantrayantra-website/"
 #define MyAppExeName "DrishtiX.exe"
@@ -28,7 +32,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-VersionInfoVersion=1.2.0.0
+VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}
