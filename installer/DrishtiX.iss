@@ -127,7 +127,7 @@ begin
   if not FileHasHash(ModelsDir + '\' + AdaFaceName, AdaFaceSha) then
   begin
     try
-      DownloadTemporaryFile(AdaFaceUrl, AdaFaceName, AdaFaceSha, nil);
+      DownloadTemporaryFile(AdaFaceUrl, AdaFaceName, AdaFaceSha, @OnDownloadProgress);
     except
       Log('AdaFace model could not be downloaded: ' + GetExceptionMessage);
     end;
@@ -136,7 +136,7 @@ begin
   if not FileHasHash(ModelsDir + '\' + RetinaName, RetinaSha) then
   begin
     try
-      DownloadTemporaryFile(RetinaUrl, RetinaName, RetinaSha, nil);
+      DownloadTemporaryFile(RetinaUrl, RetinaName, RetinaSha, @OnDownloadProgress);
     except
       Log('RetinaFace model could not be downloaded: ' + GetExceptionMessage);
     end;
@@ -145,10 +145,9 @@ end;
 
 procedure InitializeWizard;
 begin
-  // Silent installs have no wizard; the models are fetched in CurStepChanged.
-  if WizardSilent then
-    Exit;
-
+  // The download page is created in silent mode too: DownloadTemporaryFile
+  // (used by DownloadModelsSilently) needs it, and a null page raised a runtime
+  // error during /VERYSILENT installs. The page is only shown interactively.
   DownloadPage := CreateDownloadPage(
     'Local AI models',
     'DrishtiX needs two face-recognition models (about 104 MB).' + #13#10 +
