@@ -26,6 +26,7 @@ from app_paths import (
     load_settings,
 )
 from core.recognition import extract_faces
+from core import scene
 from core.scene import MODEL_ID as SCENE_MODEL_ID, SceneTagger
 from core.thumbnails import save_image_thumbnail
 from database import db
@@ -225,7 +226,7 @@ def scan_folder(
     logger.info("Scanning %s (%d candidate media files)", folder, len(paths))
     cfg = _settings()
     known_faces = KnownFaceIndex()
-    tagger = SceneTagger() if cfg.get("smart_categories", True) else None
+    tagger = SceneTagger() if scene.tagging_allowed(cfg) else None
     scene_warning: str | None = None
 
     # One shared connection per scan instead of one per database call. Committed

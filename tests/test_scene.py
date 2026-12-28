@@ -23,6 +23,8 @@ if str(ROOT) not in sys.path:
 
 TEMP_ROOT = Path(tempfile.mkdtemp(prefix="drishtix-scene-"))
 os.environ["LOCALAPPDATA"] = str(TEMP_ROOT)
+# These tests exercise the model, which the public release does not run. Enable it here only.
+os.environ["DRISHTIX_DEV_MODELS"] = "1"
 
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
@@ -197,6 +199,21 @@ def test_scan_survives_unavailable_model(root: Path) -> None:
     print("ok  an unavailable model leaves photos indexed and reports a clear warning")
 
 
+def test_public_release_never_runs_the_model(root: Path) -> None:
+    """The release gate keeps the MobileNetV2 model out of the public build."""
+    from unittest import mock as _mock
+
+    with _mock.patch.dict(os.environ, {}, clear=False):
+        os.environ.pop("DRISHTIX_DEV_MODELS", None)
+        with _mock.patch.object(scene, "MODEL_RELEASE_APPROVED", False):
+            assert scene.tagging_allowed({"smart_categories": True}) is False
+        with _mock.patch.object(scene, "MODEL_RELEASE_APPROVED", True):
+            assert scene.tagging_allowed({"smart_categories": True}) is True
+            assert scene.tagging_allowed({"smart_categories": False}) is False
+    os.environ["DRISHTIX_DEV_MODELS"] = "1"
+    print("ok  the release gate blocks the model unless it is approved or in development")
+
+
 def test_model_is_fetched_only_from_pinned_url(root: Path) -> None:
     import uniface.model_store as model_store
 
@@ -251,6 +268,7 @@ def main() -> None:
         test_database_roundtrip,
         test_scan_tags_new_and_previously_indexed_photos,
         test_scan_survives_unavailable_model,
+        test_public_release_never_runs_the_model,
         test_model_is_fetched_only_from_pinned_url,
         test_real_inference_when_model_supplied,
     ]

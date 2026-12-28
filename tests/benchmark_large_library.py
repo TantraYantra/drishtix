@@ -29,6 +29,9 @@ if str(ROOT) not in sys.path:
 TEMP_ROOT = Path(tempfile.mkdtemp(prefix="drishtix-bench-"))
 os.environ["LOCALAPPDATA"] = str(TEMP_ROOT / "profile")
 
+# The smart-category model is gated for public builds; the benchmark opts in explicitly.
+os.environ.setdefault("DRISHTIX_DEV_MODELS", "1")
+
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 

@@ -21,7 +21,10 @@ semantic versioning.
 - Schema version 6 adds the smart-tag table and a per-photo model marker.
 - Schema version 5 adds analysis columns. Existing libraries are analysed the
   first time the analysis runs; the backup-before-migration behaviour is unchanged.
-- **Smart categories.** A local MobileNetV2 classifier (ONNX Model Zoo, Apache-2.0,
+- **Smart categories (held back from the public release).** The code is in place, but the
+  MobileNetV2 model it needs is not distributed or run until its ImageNet training-data
+  licence is resolved; see NOTICE. Developer builds set `DRISHTIX_DEV_MODELS=1`. The
+  feature description that follows is the implementation, not a shipped feature. A local MobileNetV2 classifier (ONNX Model Zoo, Apache-2.0,
   ImageNet-trained, about 14 MB) tags each photo with Pets, Animals, Food & drink,
   Landscapes, Vehicles, Buildings, Documents & screens, or People. A tag is added
   only when the classifier's probability for that group is high, and a group must

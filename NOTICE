@@ -59,7 +59,15 @@ under MIT and state no further restriction, and UniFace's licence page lists
 both as MIT. This notice records that provenance so downstream users can make
 their own judgement; it is not legal advice.
 
-### MobileNetV2 (ImageNet) — smart categories
+### MobileNetV2 (ImageNet) — smart categories: NOT IN THE PUBLIC RELEASE
+
+Status: the public release does not download, bundle or run this model. The
+code is kept behind a release gate (`core/scene.py`, `MODEL_RELEASE_APPROVED`).
+Reason: the ImageNet access agreement limits use of the dataset to non-commercial
+research and educational purposes. Whether that restriction extends to weights
+trained on ImageNet is unsettled. Its Apache-2.0 licence covers the weights'
+code and file, not the training-data terms. Shipping this model commercially
+needs a legal decision or a replacement.
 
 - Model: MobileNetV2, ONNX file `mobilenetv2-7.onnx` (ONNX Model Zoo)
 - Source: https://github.com/onnx/models (validated/vision/classification/mobilenet)

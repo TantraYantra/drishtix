@@ -40,6 +40,7 @@ from core.library_analysis import analyse_library
 from core.matching import match_person_across_library
 from core.scanner import reindex_existing, scan_folder
 from core.thumbnails import crop_face
+from core import scene
 from database import db
 from ui.theme import Fonts, Theme, apply_ttk_styles, get_theme
 from ui.widgets import (
@@ -1813,9 +1814,8 @@ class DrishtiXApp(tk.Tk):
                     self.fonts,
                     "\uE721",
                     "No matches in this library.",
-                    "Smart Search searches filenames, people, dates, categories, smart tags, "
-                    "favorites and media types. Smart tags are suggestions from a local image "
-                    "classifier, not guaranteed labels.",
+                    "Smart Search searches filenames, people, dates, categories, favorites "
+                    "and media types.",
                 ).pack(anchor="w", pady=22)
                 return
             grid = PhotoGrid(
@@ -2685,7 +2685,7 @@ class DrishtiXApp(tk.Tk):
             cursor="hand2",
         ).pack(anchor="w", pady=(0, 10))
         smart = tk.BooleanVar(value=bool(cfg.get("smart_categories", True)))
-        tk.Checkbutton(
+        smart_box = tk.Checkbutton(
             recognition_inner,
             text="Tag photos by what they show (smart categories, runs on this PC)",
             variable=smart,
@@ -2697,7 +2697,10 @@ class DrishtiXApp(tk.Tk):
             font=self.fonts.text(9),
             anchor="w",
             cursor="hand2",
-        ).pack(anchor="w", pady=(0, 10))
+        )
+        # Shown only where the model may run (development builds); the public release hides it.
+        if scene.tagging_allowed({"smart_categories": True}):
+            smart_box.pack(anchor="w", pady=(0, 10))
         review_var = tk.DoubleVar(value=float(cfg.get("review_threshold", 0.38)))
         auto_var = tk.DoubleVar(value=float(cfg.get("auto_threshold", 0.52)))
 
@@ -2801,7 +2804,7 @@ class DrishtiXApp(tk.Tk):
                 {
                     "theme": theme_var.get(),
                     "auto_assign": bool(auto.get()),
-                    "smart_categories": bool(smart.get()),
+                    "smart_categories": bool(smart.get()) if scene.tagging_allowed({"smart_categories": True}) else cfg.get("smart_categories", True),
                     "review_threshold": round(float(review_var.get()), 3),
                     "auto_threshold": round(float(auto_var.get()), 3),
                 }
@@ -2993,9 +2996,8 @@ class DrishtiXApp(tk.Tk):
             ),
             (
                 "Search scope",
-                "Smart Search searches filenames, people you have named, dates, categories, smart "
-                "tags, favorites and media types. Smart tags are suggestions from a classifier that "
-                "runs on this PC; they can be wrong. Nothing is sent off-device.",
+                "Smart Search searches filenames, people you have named, dates, categories, "
+                "favorites and media types. Nothing is sent off-device.",
             ),
             (
                 "Data location",

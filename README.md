@@ -77,10 +77,9 @@ download.
 ### Organisation and diagnostics
 - Metadata-aware **Smart Search** across filenames, people, dates, categories,
   smart tags, favorites, and media types.
-- **Smart categories**: a local image classifier tags each photo with broad
-  groups (Pets, Animals, Food & drink, Landscapes, Vehicles, Buildings,
-  Documents & screens, People). A tag is added only when the classifier is
-  confident. Settings can turn this off.
+- Smart categories (photo tagging) are **not in the public release**. The model
+  they need is held back until its training-data licence is resolved (see
+  NOTICE). Developer builds can enable them with `DRISHTIX_DEV_MODELS=1`.
 - **Scan History** with completed, cancelled, and failed scans.
 - Dashboard totals for media, people, faces, favorites, and library size.
 - Settings for theme, recognition thresholds, and data tools.
@@ -328,11 +327,8 @@ searchable. A backup is written first, as for every schema change.
   them), so they appear on Clean-up. Their files remain where they are.
 - **Other Photos** means no face was detected. It does not prove that no person
   is present.
-- Smart categories come from a 1,000-class ImageNet classifier grouped into eight
-  broad tags. They are suggestions, not guaranteed labels. Accuracy on your own
-  photos was not measured on a labelled set for this release. Smart Search matches
-  these tags and other metadata; it does not search for arbitrary scenes such as
-  "beach" or "sunset" unless a tag or metadata field contains that word.
+- Smart Search matches filenames, people, dates, categories and media types. It
+  does not search for scenes such as "beach" or "sunset" in this release.
 - Video playback depends on the codecs available in the bundled OpenCV build.
   Indexing and first-frame thumbnails may still work when playback does not.
 - Trash is a reversible in-app state and does not remove files from disk.
@@ -349,9 +345,8 @@ searchable. A backup is written first, as for every schema change.
 - Detection: **RetinaFace** (face boxes and five-point alignment landmarks).
 - Recognition: **AdaFace IR-18**, producing 512-dimensional embeddings.
 - Smart categories: **MobileNetV2** (ONNX Model Zoo, Apache-2.0, trained on
-  ImageNet), about 14 MB, downloaded once from its pinned GitHub URL and checked
-  against a SHA-256 hash. Runs on the CPU. Labels are grouped into the tags shown
-  in the app. See NOTICE for the ImageNet training-data terms.
+  ImageNet). It is **not distributed or run in the public release** because the
+  ImageNet training-data terms (non-commercial research) are unresolved. See NOTICE.
 - Runtime: **ONNX Runtime CPU** through **UniFace 4.2.1**.
 
 UniFace source code is MIT-licensed. Its model-credit page lists AdaFace code

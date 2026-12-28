@@ -28,6 +28,22 @@ MODEL_URL = (
 MODEL_SHA256 = "c1c513582d56afceff8516c73804e484c81c6a830712ab6d682253f4a3cd042f"
 MODEL_SIZE_BYTES = 14_246_826
 
+# Release gate. The ImageNet training-data terms are limited to non-commercial
+# research, and whether they reach trained weights is unresolved (see NOTICE). Until
+# that is settled, the public release does not download or run this model. Developers
+# and tests enable it with DRISHTIX_DEV_MODELS=1.
+MODEL_RELEASE_APPROVED = False
+
+
+def tagging_allowed(settings: dict) -> bool:
+    """True when smart categories may run: the user has them on, and the model is released or in development."""
+    import os
+
+    if not settings.get("smart_categories", True):
+        return False
+    return MODEL_RELEASE_APPROVED or os.environ.get("DRISHTIX_DEV_MODELS") == "1"
+
+
 INPUT_SIZE = 224
 RESIZE_SHORT_SIDE = 256
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
