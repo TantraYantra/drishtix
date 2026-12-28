@@ -13,7 +13,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -73,6 +75,32 @@ def asset_path(*parts: str) -> Path:
     return APP_DIR.joinpath("assets", *parts)
 
 
+def _consolidate_legacy_database(legacy_db: Path) -> None:
+    """Turn the copied PeopleLens database into drishtix.db, keeping unflushed WAL data.
+
+    Renaming only the main file would leave its -wal file behind, and changes that
+    were not yet checkpointed would be lost. SQLite's backup API reads the database
+    together with its WAL and writes one complete file. The copied legacy files are
+    removed only from the new DrishtiX folder; the PeopleLens originals are not touched.
+    """
+    staging = DATABASE_PATH.with_name(DATABASE_PATH.name + ".migrating")
+    staging.unlink(missing_ok=True)
+    source = sqlite3.connect(str(legacy_db))
+    try:
+        target = sqlite3.connect(str(staging))
+        try:
+            source.backup(target)
+            if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("integrity check failed after migration copy")
+        finally:
+            target.close()
+    finally:
+        source.close()
+    os.replace(staging, DATABASE_PATH)
+    for suffix in ("", "-wal", "-shm"):
+        (legacy_db.parent / (legacy_db.name + suffix)).unlink(missing_ok=True)
+
+
 def migrate_previous_profile() -> None:
     """Copy the pre-rename ``PeopleLens`` profile into the DrishtiX folder once.
 
@@ -101,9 +129,12 @@ def migrate_previous_profile() -> None:
     legacy_db = USER_DATA_DIR / LEGACY_DB_NAME
     if legacy_db.is_file() and not DATABASE_PATH.exists():
         try:
-            legacy_db.replace(DATABASE_PATH)
-        except OSError:
-            logger.warning("Could not rename the migrated database", exc_info=True)
+            _consolidate_legacy_database(legacy_db)
+        except (OSError, sqlite3.Error):
+            # Nothing is marked as migrated, so the next start tries again. The original
+            # PeopleLens folder is untouched in every case.
+            logger.warning("Could not move the migrated database into place", exc_info=True)
+            return
 
     try:
         marker.write_text(
@@ -236,6 +267,8 @@ RELEASES_PAGE_URL = "https://github.com/TantraYantra/drishtix/releases"
 def version_tuple(text: str) -> tuple[int, ...] | None:
     """Parse ``1.2.3`` (optionally prefixed with ``v``) into comparable integers."""
     cleaned = str(text or "").strip().lstrip("vV")
+    # "1.2.0-rc1" compares as 1.2.0 here. Pre-releases are not offered as updates anyway.
+    cleaned = re.split(r"[-+]", cleaned, maxsplit=1)[0]
     parts = cleaned.split(".")
     try:
         return tuple(int(part) for part in parts if part != "")

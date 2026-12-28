@@ -93,6 +93,57 @@ def test_reindex_keeps_labels_when_ai_fails(root: Path) -> None:
     assert len(labelled) == 1, "confirmed label was removed by a failed rebuild"
 
 
+def _labelled_photo(root: Path, name: str) -> tuple[int, int, int]:
+    """A photo with one confirmed label at (40, 40, 80, 80). Returns (photo, face, person)."""
+    photo = root / "reindex" / name
+    photo.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (200, 200), (120, 80, 40)).save(photo)
+    photo_id = db.add_photo(str(photo), "hash-" + name, 200, 200, 0.0, "image")
+    face_id = db.add_face(photo_id, _unit(1).tobytes(), (40, 40, 80, 80), 0.9)
+    person_id = db.create_person("Asha " + name)
+    db.assign_face(face_id, person_id)
+    return photo_id, face_id, person_id
+
+
+def test_reindex_keeps_label_when_detector_finds_no_face(root: Path) -> None:
+    """A detector that returns nothing must not delete a confirmed label.
+
+    Before the fix, the old faces were deleted before the new ones were written, so an
+    empty result removed the label.
+    """
+    _point_database_at(root / "reindex-empty")
+    db.init_db()
+    photo_id, face_id, person_id = _labelled_photo(root / "reindex-empty", "portrait.jpg")
+    with mock.patch.object(scanner, "extract_faces", lambda _image: []):
+        scanner.reindex_existing()
+    rows = [f for f in db.faces_for_photo(photo_id) if f["person_id"] == person_id]
+    assert len(rows) == 1 and rows[0]["id"] == face_id, "label lost when no face was found"
+
+
+def test_reindex_keeps_label_when_only_a_different_face_is_found(root: Path) -> None:
+    """A re-detected face far from the labelled box must not replace the label."""
+    _point_database_at(root / "reindex-other")
+    db.init_db()
+    photo_id, face_id, person_id = _labelled_photo(root / "reindex-other", "group.jpg")
+    elsewhere = [((150, 150, 190, 190), _unit(2).tobytes(), 0.9)]
+    with mock.patch.object(scanner, "extract_faces", lambda _image: elsewhere):
+        scanner.reindex_existing()
+    rows = [f for f in db.faces_for_photo(photo_id) if f["person_id"] == person_id]
+    assert len(rows) == 1 and rows[0]["id"] == face_id, "label moved to an unrelated face"
+
+
+def test_reindex_rebuilds_when_labelled_face_is_found_again(root: Path) -> None:
+    """When every label is re-detected, the photo is rebuilt and the label follows the face."""
+    _point_database_at(root / "reindex-ok")
+    db.init_db()
+    photo_id, _face_id, person_id = _labelled_photo(root / "reindex-ok", "same.jpg")
+    same = [((42, 42, 80, 80), _unit(3).tobytes(), 0.95)]
+    with mock.patch.object(scanner, "extract_faces", lambda _image: same):
+        scanner.reindex_existing()
+    rows = [f for f in db.faces_for_photo(photo_id) if f["person_id"] == person_id]
+    assert len(rows) == 1 and rows[0]["x"] == 42, rows
+
+
 def test_reindex_videos_are_not_face_indexed(root: Path) -> None:
     """Videos are catalogued but never get face rows, matching the scanner."""
     _point_database_at(root / "video_only")
@@ -319,6 +370,9 @@ def main() -> None:
     root = Path(tempfile.mkdtemp(prefix="drishtix-regress-run-"))
     tests = [
         test_reindex_keeps_labels_when_ai_fails,
+        test_reindex_keeps_label_when_detector_finds_no_face,
+        test_reindex_keeps_label_when_only_a_different_face_is_found,
+        test_reindex_rebuilds_when_labelled_face_is_found_again,
         test_reindex_videos_are_not_face_indexed,
         test_fts_upgrade_indexes_existing_photos,
         test_known_face_index_matches_bruteforce,

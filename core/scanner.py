@@ -239,8 +239,10 @@ def scan_folder(
     tagger = SceneTagger() if scene.tagging_allowed(cfg) else None
     scene_warning: str | None = None
 
-    # One shared connection per scan instead of one per database call. Committed
-    # every BATCH_COMMIT_EVERY files so progress survives a crash or cancellation.
+    # One shared connection per scan instead of one per database call. Each write is
+    # committed when it finishes (see database/db.py connect), so the writes for one
+    # photo are not atomic. Grouping them would hold the write lock through a scan and
+    # make UI writes fail; that is a design change, not made in this release.
     db.begin_batch()
     try:
         for index, path in enumerate(paths, 1):
@@ -439,6 +441,31 @@ def _box_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> floa
     return intersection / union if union else 0.0
 
 
+def _match_labels(
+    found: list[tuple[Any, Any, Any]], old_faces: list[dict[str, Any]]
+) -> tuple[dict[int, int], list[dict[str, Any]]]:
+    """Pair re-detected faces with confirmed labels by box overlap, without touching the database.
+
+    Returns (match index -> person id, labelled faces that were not matched).
+    """
+    labelled = [old for old in old_faces if old.get("person_id")]
+    matches: dict[int, int] = {}
+    taken: set[int] = set()
+    for index_found, (box, _embedding, _score) in enumerate(found):
+        candidates = [
+            (old, _box_iou(box, (old["x"], old["y"], old["w"], old["h"])))
+            for old in labelled
+            if old["id"] not in taken
+        ]
+        if candidates:
+            old, overlap = max(candidates, key=lambda item: item[1])
+            if overlap >= 0.30:
+                matches[index_found] = old["person_id"]
+                taken.add(old["id"])
+    unmatched = [old for old in labelled if old["id"] not in taken]
+    return matches, unmatched
+
+
 def reindex_existing(
     progress: Callable[[int, int, str, int, int, int, int], None] | None = None,
     should_cancel: Callable[[], bool] = lambda: False,
@@ -498,22 +525,26 @@ def reindex_existing(
                 )
                 logger.warning("[DrishtiX reindex] AI unavailable: %s", exc)
                 break
+            matches, unmatched = _match_labels(found, old_faces)
+            if unmatched:
+                # A confirmed label was not found again. Rebuilding would delete it, so this
+                # photo keeps its existing faces and labels unchanged.
+                logger.warning(
+                    "[DrishtiX reindex] %s: %d labelled face(s) not found again; kept unchanged",
+                    row["path"],
+                    len(unmatched),
+                )
+                done += 1
+                if progress:
+                    progress(index, total, row["path"], done, faces, 0, errors)
+                continue
             db.delete_faces_for_photo(row["id"])
-            restored: set[int] = set()
-            for box, embedding, score in found:
+            for index_found, (box, embedding, score) in enumerate(found):
                 face_id = db.add_face(row["id"], embedding, box, score)
                 faces += 1
                 rebuilt_face_ids.append((face_id, embedding))
-                candidates = [
-                    (old, _box_iou(box, (old["x"], old["y"], old["w"], old["h"])))
-                    for old in old_faces
-                    if old.get("person_id") and old["id"] not in restored
-                ]
-                if candidates:
-                    old, overlap = max(candidates, key=lambda item: item[1])
-                    if overlap >= 0.30:
-                        db.assign_face(face_id, old["person_id"])
-                        restored.add(old["id"])
+                if index_found in matches:
+                    db.assign_face(face_id, matches[index_found])
             db.set_photo_category(
                 row["id"],
                 "People"

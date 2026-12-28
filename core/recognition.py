@@ -18,7 +18,6 @@ if _local_app_data:
     _model_cache = Path(_local_app_data) / "TantraYantra" / "DrishtiX" / "models"
 else:
     _model_cache = Path.home() / ".local" / "share" / "TantraYantra" / "DrishtiX" / "models"
-_model_cache.mkdir(parents=True, exist_ok=True)
 os.environ["UNIFACE_CACHE_DIR"] = str(_model_cache)
 
 import numpy as np
@@ -51,6 +50,7 @@ def ensure_local_models(fetch=None) -> None:
 
     fetch = fetch or download_file
     for name, url, sha256 in _PINNED_MODELS:
+        _model_cache.mkdir(parents=True, exist_ok=True)
         destination = _model_cache / name
         if destination.exists():
             if verify_file_hash(str(destination), sha256):

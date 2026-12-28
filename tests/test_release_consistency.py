@@ -56,12 +56,39 @@ def test_build_script_fails_closed() -> None:
     assert "%~dp0" in bat or "ROOT=" in bat, "paths must derive from the script folder"
 
 
+def test_prerelease_version_does_not_break_update_check() -> None:
+    """A suffixed tag such as 1.2.0-rc1 must parse, not return None (the update check would error)."""
+    assert app_paths.version_tuple("1.2.0") == (1, 2, 0)
+    assert app_paths.version_tuple("v1.2.0") == (1, 2, 0)
+    assert app_paths.version_tuple("1.2.0-rc1") == (1, 2, 0)
+    assert app_paths.version_tuple("1.2.1+build5") == (1, 2, 1)
+    assert app_paths.version_tuple("not a version") is None
+
+
+def test_importing_recognition_creates_no_profile_folder() -> None:
+    """--self-check without --profile must not create the real model folder at import time."""
+    import os
+    import subprocess
+    import tempfile
+
+    scratch = Path(tempfile.mkdtemp(prefix="drishtix-import-"))
+    env = dict(os.environ, LOCALAPPDATA=str(scratch))
+    code = "import core.recognition"
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=300
+    )
+    assert result.returncode == 0, result.stderr[-800:]
+    assert not (scratch / "TantraYantra" / "DrishtiX" / "models").exists()
+
+
 def main() -> None:
     tests = [
         test_version_is_single_source,
         test_installer_never_downloads_models,
         test_uninstall_never_deletes_user_data,
         test_build_script_fails_closed,
+        test_prerelease_version_does_not_break_update_check,
+        test_importing_recognition_creates_no_profile_folder,
     ]
     failures = 0
     for test in tests:

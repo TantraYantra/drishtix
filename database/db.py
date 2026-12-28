@@ -17,8 +17,6 @@ from typing import Any, Iterable, Iterator
 from app_paths import (
     BACKUPS_DIR,
     DATABASE_PATH,
-    THUMBNAILS_DIR,
-    VIDEO_THUMBNAILS_DIR,
     ensure_user_data,
 )
 
@@ -31,8 +29,10 @@ DB_PATH: Path = DATABASE_PATH
 
 
 # While a batch is open on this thread (see begin_batch), every connect() call shares
-# one connection and one transaction. Each call runs inside its own SAVEPOINT, so a
-# failing call is rolled back alone and the rest of the batch survives.
+# one connection. Each call runs inside a SAVEPOINT so a failing call is rolled back
+# alone. Because no outer transaction is open, SQLite commits each call when its
+# savepoint is released. The batch therefore shares a connection, but it does not
+# group several writes into one atomic transaction.
 _batch = threading.local()
 
 
@@ -934,35 +934,6 @@ def confirm_all_pending_candidates() -> tuple[int, int]:
                 confirmations,
             )
     return len(confirm_ids), assigned
-
-
-def purge_stale_thumbnails() -> int:
-    """Remove thumbnail cache files that no longer belong to any indexed photo.
-
-    Returns the number of files removed.
-    """
-    THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
-    VIDEO_THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
-
-    with connect() as con:
-        valid = {
-            row["thumbnail_path"]
-            for row in con.execute(
-                "SELECT thumbnail_path FROM photos WHERE thumbnail_path IS NOT NULL"
-            ).fetchall()
-            if row["thumbnail_path"]
-        }
-
-    removed = 0
-    for folder in (THUMBNAILS_DIR, VIDEO_THUMBNAILS_DIR):
-        for item in folder.iterdir():
-            if item.is_file() and str(item) not in valid:
-                try:
-                    item.unlink()
-                    removed += 1
-                except OSError:
-                    logger.warning("Could not remove stale thumbnail %s", item, exc_info=True)
-    return removed
 
 
 def populate_fts_for_existing() -> None:

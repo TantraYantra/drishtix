@@ -128,11 +128,53 @@ def test_backups_in_the_same_second_do_not_overwrite(root: Path) -> None:
     assert first.is_file() and second.is_file()
 
 
+def test_legacy_wal_data_survives_profile_copy(root: Path) -> None:
+    """Unflushed rows in a PeopleLens -wal file must reach drishtix.db after the copy.
+
+    The legacy writer stays open, so its row is only in the -wal file, as after a
+    crash. Renaming just the main file used to lose that row.
+    """
+    import app_paths
+
+    base = root / "TantraYantra"
+    legacy_root = base / "PeopleLens"
+    new_root = base / "DrishtiX"
+    legacy_root.mkdir(parents=True)
+    writer = sqlite3.connect(str(legacy_root / "peoplelens.db"))
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("CREATE TABLE photos(id INTEGER PRIMARY KEY, path TEXT)")
+    writer.execute("INSERT INTO photos(path) VALUES ('C:/unflushed.jpg')")
+    writer.commit()
+    try:
+        assert (legacy_root / "peoplelens.db-wal").stat().st_size > 0
+        with mock.patch.multiple(
+            app_paths,
+            USER_DATA_DIR=new_root,
+            DATABASE_PATH=new_root / "drishtix.db",
+            LEGACY_APP_NAME="PeopleLens",
+            LEGACY_DB_NAME="peoplelens.db",
+        ):
+            app_paths.migrate_previous_profile()
+    finally:
+        writer.close()
+
+    migrated = sqlite3.connect(str(new_root / "drishtix.db"))
+    try:
+        rows = migrated.execute("SELECT path FROM photos").fetchall()
+    finally:
+        migrated.close()
+    assert rows == [("C:/unflushed.jpg",)], rows
+    assert not (new_root / "peoplelens.db-wal").exists()
+    assert (legacy_root / "peoplelens.db").is_file(), "the PeopleLens original must be kept"
+    assert (new_root / "migrated-from-peoplelens.txt").is_file()
+
+
 def main() -> None:
     tests = [
         test_upgrade_refused_when_backup_fails,
         test_upgrade_with_backup_keeps_labels,
         test_backups_in_the_same_second_do_not_overwrite,
+        test_legacy_wal_data_survives_profile_copy,
     ]
     failures = 0
     for index, test in enumerate(tests):
