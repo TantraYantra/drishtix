@@ -13,9 +13,15 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from app_paths import BACKUPS_DIR, DATABASE_PATH, ensure_user_data
+from app_paths import (
+    BACKUPS_DIR,
+    DATABASE_PATH,
+    THUMBNAILS_DIR,
+    VIDEO_THUMBNAILS_DIR,
+    ensure_user_data,
+)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 logger = logging.getLogger(__name__)
 
 # Keep DB_PATH as a module-level variable so isolated tests can override it.
@@ -221,12 +227,14 @@ def init_db() -> None:
             """
         )
         con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        # Backfill FTS for photos indexed before this migration.
+    # Schema 4 fixed FTS population. Databases older than that (including every
+    # 1.1.0 library) get one rebuild so Smart Search covers photos indexed earlier.
+    if version < SCHEMA_VERSION:
         try:
             populate_fts_for_existing()
         except sqlite3.DatabaseError:
-            logger.warning("FTS backfill skipped", exc_info=True)
-        logger.info("DrishtiX database ready at %s", DB_PATH)
+            logger.warning("FTS rebuild skipped", exc_info=True)
+    logger.info("DrishtiX database ready at %s", DB_PATH)
 
 
 def database_info(check_integrity: bool = False) -> dict[str, Any]:
@@ -846,21 +854,16 @@ def purge_stale_thumbnails() -> int:
 
 
 def populate_fts_for_existing() -> None:
-    """Backfill the FTS5 table for photos already indexed before FTS was added."""
+    """Rebuild the FTS5 index from the photos table.
+
+    The table is an external-content FTS5 table, so ``SELECT COUNT(*)`` reads the
+    photos table rather than the index and cannot tell whether the index is
+    populated. The FTS5 ``rebuild`` command is therefore used unconditionally; it
+    is run once per schema upgrade (see ``init_db``).
+    """
     with connect() as con:
-        existing = con.execute(
-            "SELECT COUNT(*) FROM photos_fts"
-        ).fetchone()[0]
-        if existing > 0:
-            return
-        con.executescript(
-            """
-            INSERT INTO photos_fts(rowid, path, category, date_taken, media_type)
-            SELECT id, path, COALESCE(category,'Unclassified'), date_taken, COALESCE(media_type,'image')
-            FROM photos;
-            """
-        )
-        logger.info("FTS5 table populated for existing photos")
+        con.execute("INSERT INTO photos_fts(photos_fts) VALUES('rebuild')")
+        logger.info("FTS5 search index rebuilt from the photo library")
 
 
 def history(limit: int = 100) -> list[dict[str, Any]]:

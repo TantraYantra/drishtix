@@ -18,6 +18,7 @@ python -c "import cv2,numpy,PIL,onnxruntime,uniface; print('OpenCV',cv2.__versio
 echo [DrishtiX] Running isolated smoke tests...
 python tests\smoke_test_database.py || goto :error
 python tests\test_matching.py || goto :error
+python tests\test_regressions.py || goto :error
 python tests\test_scanner.py || goto :error
 python tests\test_ui_smoke.py || goto :error
 

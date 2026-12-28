@@ -4,6 +4,53 @@ All notable changes to DrishtiX are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- **Face rebuild could delete confirmed labels.** If a video triggered a face
+  model error, the rebuild then deleted the face rows of later photos without
+  writing new ones, so people you had named lost their labels. Reproduced on the
+  1.1.0 code and covered by `tests/test_regressions.py`. A failed detection now
+  stops the rebuild before any photo's faces are changed.
+- **Smart Search missed existing photos after an upgrade.** The full-text index
+  was never populated for photos indexed before it existed, because the check
+  that should trigger the backfill always passed. The schema moves to version 4
+  and the index is rebuilt once, after an automatic backup.
+- **Log file was missing most warnings.** Scanner, database and thumbnail
+  messages were attached to a logger outside the file handler and were dropped in
+  the windowed build. All modules now write to `drishtix.log`.
+- **Settings buttons "Open data folder" and "Open log file" failed** with an
+  undefined-name error.
+- **Stale-thumbnail cleanup** referenced folder names it did not import.
+- **Update check froze the window** for up to 8 seconds, and reported "up to
+  date" when GitHub could not be reached. It now runs in the background and
+  reports the three outcomes separately. Versions are compared numerically, and
+  only this project's own release pages can be opened from the result.
+- **Closing during a scan** no longer abandons the worker mid-write: the window
+  waits briefly for the cancelled task to stop.
+
+### Performance
+
+- **Scan time grew with the square of the library.** Every detected face reloaded
+  every labelled face vector from the database. Labelled vectors are now loaded
+  once per scan and kept in memory, and the settings file is read once per scan
+  rather than once per face. In a synthetic benchmark with 6,000 labelled faces,
+  matching one detected face dropped from about 146 ms to about 2.7 ms, and the
+  top match was identical. The benchmark measures matching only, not total scan
+  time.
+
+### Documentation
+
+- README and privacy notes now list the two network requests accurately: the
+  one-time model download, and the update check that runs only when you choose it.
+
+### Testing
+
+- New `tests/test_regressions.py` covers the label-loss, search-upgrade, logging,
+  update-check and undefined-name defects above.
+- CI now also runs the UI smoke test and the regression suite, and runs pyflakes.
+
 ## [1.1.0] - 2026-11-04
 
 ### Changed

@@ -116,7 +116,7 @@ The first AI initialization downloads the models into:
 
 ## Tests
 
-The repository includes four isolated test scripts. They use temporary
+The repository includes five isolated test scripts. They use temporary
 databases and a temporary `LOCALAPPDATA`; they do not modify a real user
 library.
 
@@ -124,6 +124,7 @@ library.
 python tests\smoke_test_database.py
 python tests\test_scanner.py
 python tests\test_matching.py
+python tests\test_regressions.py
 python tests\test_ui_smoke.py
 ```
 
@@ -133,6 +134,9 @@ python tests\test_ui_smoke.py
   isolation, cancellation, and video indexing.
 - `test_matching.py` covers instant vector matching, threshold behaviour, and
   bulk Match Review logic.
+- `test_regressions.py` covers label preservation during a failed face rebuild,
+  the Smart Search upgrade, log routing, version comparison and the update-check
+  states, and checks that module names used at runtime are imported.
 - `test_ui_smoke.py` builds the full Tk interface, visits every page, and checks
   that the All Photos grid renders and thumbnails load. It requires a desktop
   session.
@@ -227,6 +231,10 @@ drishtix.log       rotating diagnostic log
 - The app stores paths, metadata, face boxes, and local embeddings.
 - Nothing is uploaded to TantraYantra as part of normal library, recognition, or
   search workflows.
+- DrishtiX makes exactly two kinds of network request. (1) The AI model download
+  during installation or the first face-recognition use, verified by SHA-256.
+  (2) An update check, which runs only when you choose **Check for updates** and
+  sends only the application version to GitHub's public releases API.
 - A database migration creates a backup before changing the schema.
 - Legacy project-local `data\drishtix.db`, `data\settings.json`, and video
   thumbnails are copied into the new location only when the destination file
@@ -252,6 +260,14 @@ To move or back up a library, close DrishtiX and copy the entire
 
 Confirmed person links are preserved where old and new face boxes overlap
 sufficiently. Uncertain mappings remain unassigned for review.
+
+If the recognition models fail during a rebuild, the rebuild stops before it
+changes any photo's faces, so existing labels are kept. Videos are catalogued
+and searchable but are not face-indexed, in the same way as during a scan.
+
+On the first start of a build that uses schema version 4 or later, the Smart
+Search index is rebuilt once so that photos indexed by earlier versions are
+searchable. A backup is written first, as for every schema change.
 
 ---
 

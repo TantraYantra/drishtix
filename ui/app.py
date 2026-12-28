@@ -7,6 +7,7 @@ loading, and a single shared database path.
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import subprocess
 import threading
@@ -657,6 +658,8 @@ class DrishtiXApp(tk.Tk):
                         self._on_task_done(kind, payload)
                     elif event == "error":
                         self._on_task_error(kind, payload)
+                    elif event == "update":
+                        self._show_update_result(payload)
                 except Exception:
                     logger.exception("Task event handler failed")
         except Exception:
@@ -700,7 +703,8 @@ class DrishtiXApp(tk.Tk):
             else:
                 self._task_queue.put(("done", kind, result))
 
-        threading.Thread(target=runner, daemon=True, name=f"pl-{kind}").start()
+        self._task_thread = threading.Thread(target=runner, daemon=True, name=f"pl-{kind}")
+        self._task_thread.start()
 
     def _set_task_ui(self, active: bool, title: str = "") -> None:
         if active:
@@ -2723,21 +2727,43 @@ class DrishtiXApp(tk.Tk):
         )
 
     def _check_for_update(self) -> None:
-        update = check_for_update()
-        if update is None:
+        """Run the update check off the UI thread so the window never freezes."""
+        self._set_status("Checking for updates...", self.theme.muted)
+
+        def worker() -> None:
+            try:
+                result = check_for_update()
+            except Exception as exc:  # defensive: the check itself never raises
+                logger.exception("Update check crashed")
+                result = {"status": "error", "message": str(exc)}
+            # Tk must only be touched from the UI thread, so hand the result to
+            # the existing task queue; _poll_tasks shows it on the main thread.
+            self._task_queue.put(("update", "update", result))
+
+        threading.Thread(target=worker, daemon=True, name="pl-update-check").start()
+
+    def _show_update_result(self, update: dict[str, str]) -> None:
+        if not self._task_active:
+            self._set_status("Ready", self.theme.muted)
+        status = update.get("status")
+        if status == "available":
+            if messagebox.askyesno(
+                "Update available",
+                f"DrishtiX {update['tag']} is available (you are running "
+                f"{self.version}).\n\n{update['name']}\n\nOpen the release page?",
+            ):
+                webbrowser.open(update["url"])
+        elif status == "current":
             messagebox.showinfo(
                 "Check for updates",
-                "You are already running the latest version, or the update check "
-                "could not reach GitHub. Try again later.",
+                f"You are running the latest version of DrishtiX ({self.version}).",
             )
-            return
-        result = messagebox.askyesno(
-            "Update available",
-            f"DrishtiX {update['tag']} is available (you are running "
-            f"{self.version}).\n\n{update['name']}\n\nOpen the release page?",
-        )
-        if result:
-            webbrowser.open(update["url"])
+        else:
+            messagebox.showwarning(
+                "Check for updates",
+                update.get("message")
+                or "The update check could not be completed. Try again later.",
+            )
 
     # ----------------------------------------------------------------- about
 
@@ -3294,6 +3320,12 @@ class DrishtiXApp(tk.Tk):
             ):
                 return
             self._cancel_requested = True
+            # The scanner checks for cancellation between photos, so it stops
+            # quickly. Wait briefly so the last database write completes before
+            # the process exits instead of abandoning the thread mid-transaction.
+            worker = getattr(self, "_task_thread", None)
+            if worker is not None and worker.is_alive():
+                worker.join(timeout=10)
         try:
             self.thumbnail_service.shutdown()
         except Exception:

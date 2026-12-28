@@ -229,30 +229,71 @@ def windows_prefers_light_theme() -> bool:
         return False
 
 
-def check_for_update() -> dict[str, str] | None:
-    """Check GitHub Releases for a newer version.
+RELEASES_API_URL = "https://api.github.com/repos/TantraYantra/drishtix/releases/latest"
+RELEASES_PAGE_URL = "https://github.com/TantraYantra/drishtix/releases"
 
-    Returns a dict with "tag", "name", and "url" when an update is available,
-    or None when up to date or the check could not complete.
+
+def version_tuple(text: str) -> tuple[int, ...] | None:
+    """Parse ``1.2.3`` (optionally prefixed with ``v``) into comparable integers."""
+    cleaned = str(text or "").strip().lstrip("vV")
+    parts = cleaned.split(".")
+    try:
+        return tuple(int(part) for part in parts if part != "")
+    except ValueError:
+        return None
+
+
+def check_for_update() -> dict[str, str]:
+    """Ask GitHub Releases whether a newer DrishtiX exists.
+
+    This is the only network request DrishtiX makes outside model downloads, and
+    it runs only when the user chooses *Check for updates*. The request carries
+    nothing except the application version in its User-Agent.
+
+    Returns ``{"status": ...}`` where status is one of:
+
+    ``"available"``  a newer release exists; ``tag``, ``name`` and ``url`` are set,
+    ``"current"``    this is the latest release (or newer than the release page),
+    ``"error"``      GitHub could not be reached or answered; ``message`` says why.
+
+    Keeping "error" separate from "current" stops an offline PC from being told
+    it is up to date.
     """
     import json
+    import urllib.error
     import urllib.request
 
     try:
         req = urllib.request.Request(
-            "https://api.github.com/repos/TantraYantra/drishtix/releases/latest",
-            headers={"User-Agent": "DrishtiX/1.1.0 update-check"},
+            RELEASES_API_URL,
+            headers={
+                "User-Agent": f"DrishtiX/{APP_VERSION} update-check",
+                "Accept": "application/vnd.github+json",
+            },
         )
         with urllib.request.urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        latest_tag = data.get("tag_name", "").lstrip("v")
-        current = APP_VERSION
-        if latest_tag and latest_tag != current:
-            return {
-                "tag": latest_tag,
-                "name": data.get("name", latest_tag),
-                "url": data.get("html_url", "https://github.com/TantraYantra/drishtix/releases"),
-            }
-    except Exception:
-        logger.debug("Update check failed", exc_info=True)
-    return None
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        logger.info("Update check could not complete: %s", exc)
+        return {
+            "status": "error",
+            "message": "DrishtiX could not reach GitHub. Check your internet connection and try again.",
+        }
+
+    latest_tag = str(data.get("tag_name", "")).strip().lstrip("vV")
+    latest = version_tuple(latest_tag)
+    current = version_tuple(APP_VERSION)
+    if not latest or not current:
+        return {"status": "error", "message": "The release information could not be read."}
+    if latest > current:
+        # Only ever open this project's own release pages, never an arbitrary URL.
+        url = str(data.get("html_url") or "")
+        if not url.startswith("https://github.com/TantraYantra/drishtix/"):
+            url = RELEASES_PAGE_URL
+        return {
+            "status": "available",
+            "tag": latest_tag,
+            "name": str(data.get("name") or latest_tag),
+            "url": url,
+        }
+    return {"status": "current"}

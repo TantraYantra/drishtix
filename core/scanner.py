@@ -25,7 +25,7 @@ from app_paths import (
     ensure_user_data,
     load_settings,
 )
-from core.recognition import extract_faces, similarity
+from core.recognition import extract_faces
 from core.thumbnails import save_image_thumbnail
 from database import db
 
@@ -113,17 +113,62 @@ def _exif_date(image: Image.Image) -> str | None:
         return None
 
 
-def _match_face(face_id: int, embedding: bytes) -> None:
-    cfg = _settings()
-    known = db.get_known_embeddings(exclude_face_id=face_id)
-    best: dict[int, float] = {}
-    for item in known:
-        score = similarity(embedding, item["embedding"])
-        person_id = item["person_id"]
-        best[person_id] = max(best.get(person_id, 0.0), score)
-    if not best:
+class KnownFaceIndex:
+    """Labelled face vectors held in memory for one scan or rebuild run.
+
+    The previous matcher reloaded every labelled embedding from SQLite for every
+    detected face, so scan time and memory grew with the square of the library.
+    The index is read once per run, then kept current for assignments the run
+    makes itself. Labels changed by the user during a run are picked up by the
+    next run.
+    """
+
+    def __init__(self) -> None:
+        self._matrices: dict[int, np.ndarray] = {}
+        grouped: dict[int, list[np.ndarray]] = {}
+        for item in db.get_known_embeddings():
+            vector = np.frombuffer(item["embedding"], dtype=np.float32)
+            if vector.size:
+                grouped.setdefault(int(item["person_id"]), []).append(vector)
+        for person_id, vectors in grouped.items():
+            width = vectors[0].size
+            rows = [v for v in vectors if v.size == width]
+            self._matrices[person_id] = _normalised_rows(rows)
+
+    def ranked_scores(self, embedding: bytes) -> list[tuple[int, float]]:
+        """Best cosine similarity per known person, highest first."""
+        vector = np.frombuffer(embedding, dtype=np.float32)
+        norm = float(np.linalg.norm(vector))
+        if not vector.size or norm <= 1e-8:
+            return []
+        vector = vector / norm
+        ranked = []
+        for person_id, matrix in self._matrices.items():
+            if matrix.shape[1] == vector.size:
+                ranked.append((person_id, float(np.max(matrix @ vector))))
+        ranked.sort(key=lambda item: item[1], reverse=True)
+        return ranked
+
+    def add(self, person_id: int, embedding: bytes) -> None:
+        vector = np.frombuffer(embedding, dtype=np.float32).reshape(1, -1)
+        current = self._matrices.get(person_id)
+        if current is not None and current.shape[1] != vector.shape[1]:
+            return
+        self._matrices[person_id] = _normalised_rows(
+            [vector[0]] if current is None else [*current, vector[0]]
+        )
+
+
+def _normalised_rows(rows: list[np.ndarray]) -> np.ndarray:
+    matrix = np.vstack(rows).astype(np.float32, copy=False)
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    return matrix / np.maximum(norms, 1e-8)
+
+
+def _match_face(face_id: int, embedding: bytes, known_faces: KnownFaceIndex, cfg: dict[str, Any]) -> None:
+    ranked = known_faces.ranked_scores(embedding)
+    if not ranked:
         return
-    ranked = sorted(best.items(), key=lambda item: item[1], reverse=True)
     person_id, score = ranked[0]
     second = ranked[1][1] if len(ranked) > 1 else 0.0
     if (
@@ -132,6 +177,7 @@ def _match_face(face_id: int, embedding: bytes) -> None:
         and score - second >= 0.08
     ):
         db.assign_face(face_id, person_id)
+        known_faces.add(person_id, embedding)
     elif score >= cfg.get("review_threshold", 0.38):
         db.create_candidate(face_id, person_id, score)
 
@@ -169,11 +215,12 @@ def scan_folder(
     seen = face_count = skipped = errors = 0
     status = "completed"
     ai_warning: str | None = None
-    ai_enabled = True
     ai_tried = False
     paths = list(iter_images(folder))
     total = max(1, len(paths))
     logger.info("Scanning %s (%d candidate media files)", folder, len(paths))
+    cfg = _settings()
+    known_faces = KnownFaceIndex()
 
     try:
         for index, path in enumerate(paths, 1):
@@ -241,7 +288,6 @@ def scan_folder(
                         ai_tried = True
                     except RuntimeError as exc:
                         ai_tried = True
-                        ai_enabled = False
                         ai_warning = (
                             "Face recognition is unavailable for this scan. Your photos "
                             "were still indexed. Details: " + str(exc)
@@ -259,7 +305,7 @@ def scan_folder(
                         try:
                             face_id = db.add_face(photo_id, embedding, box, det_score)
                             face_count += 1
-                            _match_face(face_id, embedding)
+                            _match_face(face_id, embedding, known_faces, cfg)
                         except Exception as exc:
                             errors += 1
                             logger.warning(
@@ -331,35 +377,24 @@ def reindex_existing(
 ) -> dict[str, Any]:
     """Rebuild face embeddings, preserving confirmed labels by box overlap.
 
-    Videos are handled by extracting the first frame and running face detection
-    on it, so videos indexed before AI was available are not skipped.
+    Only photos get face detection, matching the scanner: videos are catalogued
+    and are never face-indexed, so they are counted but left untouched.
+
+    Safety rule: a photo's existing face rows are deleted only after detection on
+    that photo has succeeded. If the AI models fail, the run stops before any
+    deletion, so confirmed people are never removed by a failed rebuild.
     """
     paths = db.all_photos(include_archived=True, include_deleted=True)
     total = max(1, len(paths))
     done = faces = errors = 0
     ai_warning: str | None = None
     rebuilt_face_ids: list[tuple[int, bytes]] = []
-    ai_enabled = True
 
     for index, row in enumerate(paths, 1):
         if should_cancel():
             break
         try:
             if row.get("media_type") == "video":
-                # Extract first frame for face detection on reindex.
-                try:
-                    capture = cv2.VideoCapture(str(row["path"]))
-                    ok, frame = capture.read()
-                    capture.release()
-                    if ok and frame is not None:
-                        found = extract_faces(frame)
-                    else:
-                        found = []
-                except Exception as exc:
-                    ai_enabled = False
-                    ai_warning = f"Face recognition is unavailable: {exc}"
-                    logger.warning("[DrishtiX reindex] AI unavailable: %s", exc)
-                    found = []
                 done += 1
                 if progress:
                     progress(index, total, row["path"], done, faces, 0, errors)
@@ -372,15 +407,17 @@ def reindex_existing(
                     progress(index, total, row["path"], done, faces, 0, errors)
                 continue
             old_faces = db.faces_for_photo(row["id"])
-            found = []
-            if ai_enabled:
-                try:
-                    found = extract_faces(image)
-                except Exception as exc:
-                    ai_enabled = False
-                    ai_warning = f"Face recognition is unavailable: {exc}"
-                    logger.warning("[DrishtiX reindex] AI unavailable: %s", exc)
-                    break
+            try:
+                found = extract_faces(image)
+            except Exception as exc:
+                # Stop here: nothing for this photo or any later photo has been
+                # deleted, so every existing label is still intact.
+                ai_warning = (
+                    "Face recognition is unavailable, so the rebuild stopped. "
+                    "Existing labels were kept. Details: " + str(exc)
+                )
+                logger.warning("[DrishtiX reindex] AI unavailable: %s", exc)
+                break
             db.delete_faces_for_photo(row["id"])
             restored: set[int] = set()
             for box, embedding, score in found:
@@ -412,10 +449,12 @@ def reindex_existing(
 
     if done == len(paths) and errors == 0 and not should_cancel():
         unassigned_ids = {row["id"] for row in db.unassigned_face_embeddings()}
+        cfg = _settings()
+        known_faces = KnownFaceIndex()
         for face_id, embedding in rebuilt_face_ids:
             if face_id in unassigned_ids:
                 try:
-                    _match_face(face_id, embedding)
+                    _match_face(face_id, embedding, known_faces, cfg)
                 except Exception as exc:
                     errors += 1
                     logger.warning(
