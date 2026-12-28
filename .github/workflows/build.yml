@@ -49,10 +49,13 @@ jobs:
       - name: Analysis tests (duplicates, quality, schema v5)
         run: python tests/test_analysis.py
 
+      - name: Viewer tests (navigation, zoom, fullscreen)
+        run: python tests/test_viewer.py
+
       - name: Static check (undefined names and syntax)
         run: |
           python -m pip install pyflakes
-          python -m pyflakes core database ui app_paths.py main.py tests/test_regressions.py tests/test_analysis.py
+          python -m pyflakes core database ui app_paths.py main.py tests/test_regressions.py tests/test_analysis.py tests/test_viewer.py
 
   build:
     name: Package Windows installer

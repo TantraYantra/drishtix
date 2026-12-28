@@ -202,6 +202,7 @@ class DrishtiXApp(tk.Tk):
         self._debounce_jobs: dict[str, str] = {}
         self._showing_error = False
         self._viewer_windows: list[tk.Toplevel] = []
+        self._viewer_sequence: list[dict[str, Any]] = []
         self._toast_label: tk.Label | None = None
         self._toast_after_id: str | None = None
         self._undo_photo: dict[str, Any] | None = None
@@ -212,6 +213,8 @@ class DrishtiXApp(tk.Tk):
         self.bind_all("<Control-f>", lambda _event: self.show_smart_search())
         self.bind_all("<Control-o>", lambda _event: self.start_scan())
         self.bind_all("<Control-s>", lambda _event: self.start_scan())
+        self.bind_all("<F1>", lambda _event: self.show_shortcuts())
+        self.bind_all("<Control-slash>", lambda _event: self.show_shortcuts())
         self.after(80, self._poll_tasks)
         self.show_dashboard()
 
@@ -2872,6 +2875,27 @@ class DrishtiXApp(tk.Tk):
 
     # ----------------------------------------------------------------- about
 
+    SHORTCUTS = (
+        ("Ctrl+O or Ctrl+S", "Scan a folder for new photos"),
+        ("Ctrl+F", "Open Smart Search"),
+        ("F1 or Ctrl+/", "Show this list"),
+        ("Photo viewer: Left / Right", "Previous and next photo in the current view"),
+        ("Photo viewer: Home / End", "First and last photo in the current view"),
+        ("Photo viewer: + / - / 0", "Zoom in, zoom out, fit to window"),
+        ("Photo viewer: double-click", "Zoom to fit or back to full view"),
+        ("Photo viewer: drag", "Pan when zoomed in"),
+        ("Photo viewer: F11", "Toggle full screen"),
+        ("Photo viewer: Esc", "Leave full screen, then close the viewer"),
+    )
+
+    def show_shortcuts(self) -> None:
+        lines = [f"{keys:<30} {action}" for keys, action in self.SHORTCUTS]
+        messagebox.showinfo(
+            "Keyboard shortcuts",
+            "\n".join(lines) + "\n\nThe original photo is never changed by any shortcut.",
+            parent=self,
+        )
+
     def show_about(self) -> None:
         self.clear("About DrishtiX", "A local-first product from TantraYantra.")
         card, inner = self._panel(self.content, padx=28, pady=26)
@@ -2990,7 +3014,21 @@ class DrishtiXApp(tk.Tk):
 
     # ---------------------------------------------------------------- viewer
 
-    def open_photo(self, photo: dict[str, Any] | str) -> None:
+    def set_viewer_sequence(self, photos) -> None:
+        """Remember the grid's ordered photos so the viewer can step to neighbours."""
+        self._viewer_sequence = [photo for photo in photos if isinstance(photo, dict)]
+
+    def _viewer_neighbours(self, photo: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
+        sequence = self._viewer_sequence
+        key_id, key_path = photo.get("id"), str(photo.get("path", ""))
+        for index, candidate in enumerate(sequence):
+            if key_id is not None and candidate.get("id") == key_id:
+                return sequence, index
+            if not key_id and str(candidate.get("path", "")) == key_path:
+                return sequence, index
+        return [photo], 0
+
+    def open_photo(self, photo: dict[str, Any] | str, *, replace: tk.Toplevel | None = None) -> tk.Toplevel | None:
         if isinstance(photo, str):
             photo = db.photo_by_path(photo) or {"path": photo, "media_type": "image"}
         path = Path(str(photo.get("path", "")))
@@ -3010,15 +3048,56 @@ class DrishtiXApp(tk.Tk):
                     )
                     self._refresh_current_page()
             return
+        sequence, index = self._viewer_neighbours(photo)
+        geometry, fullscreen = "1180x860", False
+        if replace is not None and replace.winfo_exists():
+            geometry = replace.geometry().split("+", 1)[0]
+            fullscreen = bool(replace.attributes("-fullscreen"))
         window = tk.Toplevel(self)
         self._viewer_windows.append(window)
         window.title(path.name)
         window.configure(bg="#05080f")
-        window.geometry("1180x860")
+        window.geometry(geometry)
         window.minsize(720, 480)
         window.transient(self)
-        window.bind("<Escape>", lambda _event: window.destroy())
+        window.focus_force()
+
+        def leave(_event=None) -> str:
+            if window.attributes("-fullscreen"):
+                window.attributes("-fullscreen", False)
+            else:
+                window.destroy()
+            return "break"
+
+        def toggle_fullscreen(_event=None) -> str:
+            window.attributes("-fullscreen", not window.attributes("-fullscreen"))
+            return "break"
+
+        def step(delta: int) -> str:
+            target = index + delta
+            if 0 <= target < len(sequence):
+                self.open_photo(sequence[target], replace=window)
+            else:
+                self._show_toast("No more photos in this view")
+            return "break"
+
+        window.bind("<Escape>", leave)
+        window.bind("<F11>", toggle_fullscreen)
+        window.bind("<Left>", lambda _e: step(-1))
+        window.bind("<Right>", lambda _e: step(1))
+        window.bind("<Prior>", lambda _e: step(-1))
+        window.bind("<Next>", lambda _e: step(1))
+        def jump(target: int) -> str:
+            if target != index:
+                self.open_photo(sequence[target], replace=window)
+            return "break"
+
+        window.bind("<Home>", lambda _e: jump(0))
+        window.bind("<End>", lambda _e: jump(len(sequence) - 1))
         window.bind("<Destroy>", lambda event: self._forget_viewer(event, window))
+        if fullscreen:
+            window.attributes("-fullscreen", True)
+        window.after(50, lambda: window.winfo_exists() and window.focus_force())
 
         top = tk.Frame(window, bg="#05080f", padx=18, pady=12)
         top.pack(fill="x")
@@ -3033,6 +3112,16 @@ class DrishtiXApp(tk.Tk):
         make_button(
             top, "Close", window.destroy, self.theme, self.fonts, "ghost", padx=10, pady=5
         ).pack(side="right")
+        make_button(
+            top, "Next  \u203a", lambda: step(1), self.theme, self.fonts, "secondary", padx=10, pady=5
+        ).pack(side="right", padx=(6, 0))
+        tk.Label(
+            top, text=f"{index + 1} of {len(sequence)}", bg="#05080f", fg=self.theme.muted,
+            font=self.fonts.text(9),
+        ).pack(side="right", padx=(0, 6))
+        make_button(
+            top, "\u2039  Previous", lambda: step(-1), self.theme, self.fonts, "secondary", padx=10, pady=5
+        ).pack(side="right", padx=(0, 6))
 
         if photo.get("media_type") == "video":
             self._open_video(str(path), window)
@@ -3125,6 +3214,14 @@ class DrishtiXApp(tk.Tk):
                 padx=10,
                 pady=6,
             ).pack(side="right", padx=(6, 0))
+        tk.Label(
+            window,
+            text="\u2190 \u2192 previous / next     + \u2212 0 zoom     drag to pan     F11 full screen     Esc close",
+            bg="#05080f", fg=self.theme.dim, font=self.fonts.text(8), anchor="w",
+        ).pack(side="bottom", fill="x", padx=18, pady=(0, 2))
+        if replace is not None and replace.winfo_exists():
+            replace.destroy()
+        return window
 
     def _forget_viewer(self, event, window: tk.Toplevel) -> None:
         if event.widget is window and window in self._viewer_windows:
@@ -3133,8 +3230,8 @@ class DrishtiXApp(tk.Tk):
     def _show_image_viewer(self, window: tk.Toplevel, path: Path) -> None:
         holder = tk.Frame(window, bg="#05080f")
         holder.pack(fill="both", expand=True, padx=16, pady=(0, 8))
-        label = tk.Label(holder, bg="#05080f")
-        label.pack(fill="both", expand=True)
+        canvas = tk.Canvas(holder, bg="#05080f", highlightthickness=0, bd=0, cursor="fleur")
+        canvas.pack(fill="both", expand=True)
         try:
             original = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
         except Exception as exc:
@@ -3147,32 +3244,93 @@ class DrishtiXApp(tk.Tk):
                 justify="left",
             ).pack(expand=True)
             return
-        state = {"image": original, "after": None, "label": label}
+        image_w, image_h = original.size
+        # zoom 1.0 is "fit to window"; larger values magnify around the centre point.
+        state = {"zoom": 1.0, "cx": image_w / 2, "cy": image_h / 2, "after": None, "drag": None, "photo": None}
+        ZOOM_MIN, ZOOM_MAX = 1.0, 8.0
+        window.viewer_state = state  # read by tests/test_viewer.py
 
-        def render(event=None):
-            if event is not None:
-                width = max(200, event.width - 48)
-                height = max(160, event.height - 24)
-            else:
-                width = max(200, holder.winfo_width() - 48)
-                height = max(160, holder.winfo_height() - 24)
-            copy = original.copy()
-            copy.thumbnail((width, height), Image.Resampling.LANCZOS)
-            photo = ImageTk.PhotoImage(copy)
-            label.configure(image=photo)
-            label.image = photo
-
-        def resize(event):
-            if event.widget is not holder:
+        def render() -> None:
+            state["after"] = None
+            if not canvas.winfo_exists():
                 return
+            cw, ch = max(canvas.winfo_width(), 200), max(canvas.winfo_height(), 160)
+            fit = min(cw / image_w, ch / image_h)
+            scale = fit * state["zoom"]
+            region_w, region_h = cw / scale, ch / scale
+            if region_w >= image_w:
+                cx = image_w / 2
+            else:
+                cx = min(max(state["cx"], region_w / 2), image_w - region_w / 2)
+            if region_h >= image_h:
+                cy = image_h / 2
+            else:
+                cy = min(max(state["cy"], region_h / 2), image_h - region_h / 2)
+            state["cx"], state["cy"] = cx, cy
+            box = (
+                max(0, round(cx - region_w / 2)),
+                max(0, round(cy - region_h / 2)),
+                min(image_w, round(cx + region_w / 2)),
+                min(image_h, round(cy + region_h / 2)),
+            )
+            crop = original.crop(box)
+            out = crop.resize(
+                (max(1, round(crop.width * scale)), max(1, round(crop.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+            picture = ImageTk.PhotoImage(out)
+            state["photo"] = picture
+            canvas.delete("picture")
+            canvas.create_image(cw / 2, ch / 2, image=picture, tags="picture")
+
+        def schedule(_event=None) -> None:
             if state["after"]:
                 try:
-                    window.after_cancel(state["after"])
+                    canvas.after_cancel(state["after"])
                 except Exception:
                     pass
-            state["after"] = window.after(120, render)
+            state["after"] = canvas.after(60, render)
 
-        holder.bind("<Configure>", resize)
+        def zoom_by(factor: float) -> None:
+            state["zoom"] = min(ZOOM_MAX, max(ZOOM_MIN, state["zoom"] * factor))
+            schedule()
+
+        def zoom_reset() -> None:
+            state["zoom"], state["cx"], state["cy"] = 1.0, image_w / 2, image_h / 2
+            schedule()
+
+        def drag_start(event) -> None:
+            state["drag"] = (event.x, event.y)
+
+        def drag_move(event) -> None:
+            if state["drag"] is None or state["zoom"] <= ZOOM_MIN:
+                return
+            last_x, last_y = state["drag"]
+            fit = min(max(canvas.winfo_width(), 200) / image_w, max(canvas.winfo_height(), 160) / image_h)
+            scale = fit * state["zoom"]
+            state["cx"] -= (event.x - last_x) / scale
+            state["cy"] -= (event.y - last_y) / scale
+            state["drag"] = (event.x, event.y)
+            schedule()
+
+        def wheel(event) -> str:
+            step = 1.25 if event.delta > 0 else 0.8
+            zoom_by(step)
+            return "break"
+
+        canvas.bind("<Configure>", schedule)
+        canvas.bind("<ButtonPress-1>", drag_start)
+        canvas.bind("<B1-Motion>", drag_move)
+        canvas.bind("<MouseWheel>", wheel)
+        canvas.bind("<Double-Button-1>", lambda _e: zoom_reset())
+        window.bind("<plus>", lambda _e: zoom_by(1.25))
+        window.bind("<equal>", lambda _e: zoom_by(1.25))
+        window.bind("<KP_Add>", lambda _e: zoom_by(1.25))
+        window.bind("<minus>", lambda _e: zoom_by(0.8))
+        window.bind("<KP_Subtract>", lambda _e: zoom_by(0.8))
+        window.bind("<0>", lambda _e: zoom_reset())
+        window.bind("<KP_0>", lambda _e: zoom_reset())
+        canvas.focus_set()
         window.after(20, render)
 
     def _open_video(self, path: str, window: tk.Toplevel) -> None:
@@ -3193,7 +3351,8 @@ class DrishtiXApp(tk.Tk):
         state = {"paused": False, "closed": False}
 
         def frame():
-            if state["closed"] or not window.winfo_exists():
+            if state["closed"] or not window.winfo_exists() or not screen.winfo_exists():
+                capture.release()
                 return
             if not state["paused"]:
                 ok, image = capture.read()

@@ -751,6 +751,9 @@ class PhotoGrid(tk.Frame):
             if self.selectable:
                 self._toggle(tile_data)
             elif self.on_open:
+                publish = getattr(self.app, "set_viewer_sequence", None)
+                if publish is not None:
+                    publish(self.photos)
                 self.on_open(tile_data["photo"])
 
         bind_tree(tile, "<Enter>", enter)
